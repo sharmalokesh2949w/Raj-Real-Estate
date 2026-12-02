@@ -6,7 +6,17 @@
   "scripts": {
     "start": "node server.js",
     "admin:create": "node scripts/create-admin.js",
+    "admin:create:remote": "node scripts/create-cloudflare-admin.js --remote",
+    "admin:create:production": "node scripts/create-cloudflare-production-admin.js",
     "build:pages": "node scripts/build-pages.js",
+    "dev": "npm run build:pages && wrangler pages dev dist --ip 127.0.0.1 --port 8780",
+    "d1:migrate:local": "wrangler d1 migrations apply raj-real-estate-preview --local --env preview",
+    "d1:migrate:remote": "wrangler d1 migrations apply raj-real-estate-preview --remote --env preview",
+    "d1:import:remote": "node scripts/migrate-sqlite-to-d1.js --remote",
+    "d1:import:production:dry-run": "node scripts/migrate-sqlite-to-d1.js --production",
+    "d1:import:production:apply": "node scripts/migrate-sqlite-to-d1.js --production --apply",
+    "test:pages": "npm run build:pages && node scripts/verify-pages-preview.js",
+    "pretest": "npm run build:pages",
     "test": "node --test"
   },
   "repository": {
@@ -30,6 +40,10 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "multer": "^2.2.0",
-    "mysql2": "^3.23.0"
+    "mysql2": "^3.23.0",
+    "scrypt-js": "^3.0.1"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
   }
 }

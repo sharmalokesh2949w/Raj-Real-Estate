@@ -1,88 +1,192 @@
-# CMS Setup and Operations
+# Cloudflare Pages CMS: setup, migration, and operations
 
-## What the CMS manages
+## Architecture
 
-- All eleven existing projects and newly created project pages: public status, listing details, SEO fields, gallery images, layout/map images, amenities, and YouTube link.
-- SEO title/description and publish status for the seven managed root pages.
-- Explicitly marked text/image fields on selected pages, plus shared business contact details.
-- Blog posts, including drafts, publication dates, article text, and featured images.
-- Admin sign-in, project/page/blog/settings APIs, and image uploads.
+- The existing HTML, CSS, JavaScript, images, project detail pages, and the `Propertys/` page are copied without changing their relative paths into the allowlisted `dist/` Pages output.
+- `functions/` is deployed by Cloudflare Pages as Functions; it is not copied into the public static output.
+- Pages Functions use the `DB` D1 binding. Preview uses `raj-real-estate-preview`; Production uses the separate `raj-real-estate-production` database.
+- GitHub Contents API image uploads use the server-side `GITHUB_TOKEN` secret and write to `uploads/`. The public image becomes available after the resulting GitHub commit is deployed.
+- There is no Render, R2, Firebase, or Supabase runtime dependency.
 
-It does not manage every paragraph or layout on every page. Website property enquiries are saved in the shared SQLite database and can be reviewed in the authenticated **Enquiries** section. Career applications continue to use the existing external integration. New project pages use a common CMS template, while the existing project URLs and page layouts remain in place.
+## Build and local testing
 
-## Enquiry management
-
-Homepage, contact, project, blog, and shared footer enquiry forms submit to `POST /api/inquiry`. The homepage popup uses the same endpoint; `POST /api/popupinquiry` remains as a compatibility alias. Valid enquiries are stored in the additive `inquiries` table with their source form/page and submission time. Administrators can search and filter them, update their status, and view the matching total in the CMS **Enquiries** section. Enquiry records are not exposed through a public read API.
-
-## Blog content
-
-Open **Blog** in the authenticated admin sidebar to create and edit posts, change their publication status, or delete them. The public listing is available at `http://localhost:5000/blog`; published articles use `/blog/<slug>`. Only published posts are returned by `/api/cms/public/blog`. The CMS stores article content as plain text and displays it as text, with blank lines separating paragraphs; HTML is not rendered. Featured images may use existing `/images/...` files or uploads managed by the CMS.
-
-The `cms_blog_posts` table is created additively in the existing SQLite database. Startup seeding inserts the two demo posts if their slugs are not already present and does not overwrite existing posts or edits. Blog management uses the existing CMS admin session and same-origin mutation checks.
-
-## Requirements and local startup
-
-Use Node.js `>=22.13.0` and npm. The CMS uses Node's built-in `node:sqlite`; the existing `mysql2` dependency is not the CMS database.
-
-From the repository root in PowerShell:
+Install the project's dependencies, then run:
 
 ```powershell
-node --version
-$env:CMS_DATA_DIR = ".\data"
-npm start
+npm run build:pages
+npm run test
+npm run test:pages
+npm run dev
 ```
 
-The site and admin UI are served by the same Express application. Open `http://localhost:5000/` for the public site and `http://localhost:5000/admin/` for the CMS. The default port is 5000; set `PORT` to override it.
+`npm run build:pages` copies only the explicit public file/directory allowlist into `dist/`. It excludes `.env`, `.dev.vars`, local databases, scripts, migrations, tests, package files, `node_modules`, and other repository files. `dist/` is generated and ignored by Git.
 
-Do not open `admin/index.html` directly or use VS Code Live Server (commonly port 5500) for the CMS. The admin page and its login API must share the Express origin; a static server may return HTTP 405 for the login `POST`. If `PORT` is set to a custom value, open `/admin/` on that port instead.
+The default/local binding and the explicit Preview environment use the Preview D1 database. The Production environment uses its separately configured Production D1 binding; it cannot fall back to Preview.
 
-If dependencies are not already present in a checkout, install the dependencies listed by the existing package manifest with `npm install`. This project does not require a separate frontend build command.
+The local Pages integration test creates a temporary local D1 database, seeds synthetic test-only records, and deletes that temporary state when it exits. It does not import the local CMS database, access remote D1, or write to GitHub or other external services.
 
-## Create the first administrator
+## D1 data and migrations
 
-Start the application once so the database schema and initial site content are created. In a second interactive PowerShell terminal, use the same storage directory:
+The importer currently expects 11 projects, 7 managed pages, 2 blog posts, 5 settings, and 0 inquiries in its SQLite source. These are importer guard values, not verified counts for the current source or either D1 database. The importer requires all five source tables (`cms_projects`, `cms_pages`, `cms_blog_posts`, `cms_settings`, and `inquiries`). A missing table, empty required content table, or count mismatch aborts before target queries. Reconcile the source inventory and update the guard values only after reviewing a current, private source snapshot.
+
+Project image backfill fills only empty `layout_image` and `map_image` fields from the existing static project pages; existing non-empty image paths, card images, galleries, and other content remain unchanged. The Sankalp Villa detail page has no separate layout image, so it uses the existing Sankalp township map at `/images/sankalp/map.png`.
+
+The SQLite importer supports local, Preview, and explicitly selected Production targets:
+
+- Reads the source database read-only.
+- Excludes administrator accounts, password hashes/salts, sessions, login attempts, and rate-limit state.
+- Imports only the five public settings keys: `officeAddress`, `phone`, `whatsapp`, `email`, and `businessHours`. Unknown/private keys and recognized credential-shaped values abort the import without logging the setting value.
+- Requires all five expected source tables and the reviewed record counts above; missing tables and count mismatches are reported, and no import is attempted.
+- Validates required fields and duplicate source keys before target writes.
+- Preflights Production records for conflicts before any insert.
+- Skips identical existing records.
+- Uses insert-only SQL; it never updates or deletes existing records.
+- Defaults Production to dry-run. Production writes require the separate `--apply` flag.
+- Stops on a failed insert and reports inserted, skipped, conflicting, failed, pending, deferred, reconciled, and partial-import counts. Rerun a dry-run to reconcile before retrying; completed identical rows are skipped.
+
+Cloudflare's account catalog lists `raj-real-estate-production` as `3d397e97-2db9-4d46-a2b6-77084ead2cec`, but the Pages Production `DB` binding, Production migration history, schema, rows, and administrator records have not been verified by this code release. A previous D1 catalog response reported zero tables; that metadata is not proof that the database or migration history is empty. The Production importer checks the local `wrangler.jsonc` target and remote database identity before it runs, but it does not verify the production schema migration history.
+
+The only migration files in this release are the local scrypt-compatible set, applied in order:
+
+1. `migrations/0001_cms_schema.sql` creates `admins`, `cms_sessions`, `cms_login_attempts`, `cms_pages`, `cms_projects`, `cms_settings`, `cms_blog_posts`, `inquiries`, and `api_rate_limits`, plus the session, project, blog, and inquiry indexes.
+2. `migrations/0002_career_applications.sql` creates `career_applications` and its submitted-time index.
+
+Do not mix these migrations with the Preview branch's PBKDF2 implementation or its different migration files, even where filenames match. Before applying anything to Production, verify its binding and `d1_migrations` history, inspect existing table/column/index definitions, and reconcile any already-present schema. `CREATE TABLE IF NOT EXISTS` does not repair an existing incompatible table.
+
+Before any authorized Production import, create and verify a private database export outside the repository. Run this from the repository root in PowerShell. This example contacts Production and must not be run without approval. It reserves a new, GUID-named directory and refuses to use an existing backup path:
 
 ```powershell
-$env:CMS_DATA_DIR = ".\data"
-npm run admin:create
+$backupDirectory = Join-Path $env:TEMP ("raj-real-estate-production-" + [guid]::NewGuid().ToString("N"))
+if (Test-Path -LiteralPath $backupDirectory) { throw "Backup directory already exists; do not overwrite it." }
+New-Item -ItemType Directory -Path $backupDirectory -ErrorAction Stop | Out-Null
+$backup = Join-Path $backupDirectory "production.sql"
+if (Test-Path -LiteralPath $backup) { throw "Backup file already exists; do not overwrite it." }
+$wrangler = Join-Path (Get-Location) "node_modules\.bin\wrangler.cmd"
+if (-not (Test-Path -LiteralPath $wrangler -PathType Leaf)) { throw "Local Wrangler executable was not found." }
+
+& $wrangler d1 export raj-real-estate-production --remote --env production --output $backup
+$exportExitCode = $LASTEXITCODE
+if ($exportExitCode -ne 0) { throw "Wrangler export failed with exit code $exportExitCode. Do not use this backup." }
+if (-not (Test-Path -LiteralPath $backup -PathType Leaf)) { throw "D1 export did not create a backup file." }
+$backupItem = Get-Item -LiteralPath $backup -ErrorAction Stop
+if ($backupItem.Length -le 0) { throw "D1 export created an empty backup file." }
+$backupStream = $null
+try {
+    $backupStream = [System.IO.File]::Open(
+        $backup,
+        [System.IO.FileMode]::Open,
+        [System.IO.FileAccess]::Read,
+        [System.IO.FileShare]::Read
+    )
+    if (-not $backupStream.CanRead -or $backupStream.ReadByte() -lt 0) {
+        throw "The backup file could not be read."
+    }
+}
+finally {
+    if ($null -ne $backupStream) { $backupStream.Dispose() }
+}
+Write-Host "Backup exists, is non-empty, and is readable: $backup"
 ```
 
-Enter the administrator email and a password of at least 12 characters when prompted. The password input is masked and the password is not stored in plain text. The command creates another administrator if run again; there is no public registration form.
+The script fails on a nonzero Wrangler exit status, missing/empty output, or an unreadable file. It does not delete a failed or partial output; leave it private and do not treat it as a valid backup. Keep the verified export private; it can contain personal enquiry data. Do not put it in Git or the Pages build output. Inspect the SQL export and confirm it is a complete, usable backup before proceeding; the file checks above do not prove that a restore will succeed.
 
-## Storage and configuration
-
-| Variable | Purpose | Default |
-|---|---|---|
-| `PORT` | Express listening port | `5000` |
-| `NODE_ENV` | Enables the `Secure` session-cookie attribute in production | Not set by code |
-| `CMS_DATA_DIR` | Default data directory | `./data` |
-| `CMS_DATABASE_PATH` | SQLite database file override | `<CMS_DATA_DIR>/cms.sqlite` |
-| `CMS_UPLOAD_DIR` | CMS upload directory override | `<CMS_DATA_DIR>/uploads` |
-| `GOOGLE_SCRIPT_URL` | HTTPS Google Apps Script web-app URL for career application forwarding | Required for career form submissions |
-| `TRUST_PROXY` | Exact trusted reverse-proxy IP/subnet or hop count for Express client IP detection | Unset (proxy headers are not trusted) |
-
-The database schema and initial seed are created by `cms/database.js` when the server starts. Existing HTML content is imported with insert-if-missing behavior; later startup seeding does not overwrite existing CMS edits. There is no separate migration or seed CLI. Back up the SQLite database and uploaded files together. Keep the database on persistent storage and account for SQLite's write-ahead-log files when taking live backups.
-
-Do not commit `.env` or paste secret values into reports. `.gitignore` excludes environment files, but it does not remove prior history. The repository's `.env` has appeared in Git history and its removal is staged; that deletion will not erase historical copies. Rotate any credentials that may have been committed and decide with repository owners whether history remediation is required.
-
-## Public API and deployment
-
-The browser calls `/api/cms/public/...` for project, page, and contact content. On localhost it uses the current origin; for non-local hosts, `js/site.js` currently defaults to the existing Render host. `window.RAJ_API_BASE_URL` can override that API base when the script is configured by the host page.
-
-The admin UI and CMS API must be served from the same origin: its session cookie and mutation-origin checks are intentionally same-origin. For production, deploy the Express app behind the intended public domain and mount persistent storage for both the SQLite database and uploads. The source contains a Render URL fallback, but there is no checked-in deployment manifest; actual hosting, domain routing, TLS, and persistent-disk configuration are not verified. A separate static copy of the site will not enforce CMS draft visibility.
-
-Career application submissions are sent by the browser to the same-origin `POST /api/career` endpoint. The server validates the application and forwards name, phone, email, address, qualification, experience, position, optional HTTPS resume URL, and optional cover letter to the configured `GOOGLE_SCRIPT_URL`. Set that variable to the HTTPS URL of the deployed Google Apps Script web app before enabling the form. If it is absent or invalid, the endpoint responds with a service-unavailable error and the browser displays a failure instead of a success message. External delivery still needs verification in the deployment environment.
-
-Public enquiry endpoints are limited to 15 submissions per client IP per 15 minutes. This limiter is in-memory and applies to the single Express process; multi-instance deployments need a shared rate-limit store to enforce one limit across instances.
-
-Express does not trust forwarded client-IP headers by default. If deployed behind a reverse proxy, set `TRUST_PROXY` to the actual trusted proxy IP/subnet or a known fixed hop count for that hosting topology. Do not use a broad trust setting when clients can connect through untrusted intermediaries; rate limits and audit IPs depend on this setting.
-
-## Validation
-
-Run the integration suite from the repository root:
+The Production dry-run verifies the target and reads existing keys, but performs no SQL writes. It is not a substitute for checking migration history, reviewing a backup, or reconciling source counts:
 
 ```powershell
-npm test
+npm run d1:import:production:dry-run
 ```
 
-The tests use a temporary SQLite database and upload directory, then remove those temporary files.
+Review the full report. Do not apply if there are duplicate source keys, missing required values, conflicts, failed reads, or an unexpected target. Only after separately approving the report and confirming the backup, run:
+
+```powershell
+npm run d1:import:production:apply
+```
+
+This command is the only Production importer write path. It inserts only records not already present; conflicts abort all inserts. If it stops after a partial import, preserve the report, rerun the dry-run to reconcile, and investigate before another apply. There is no automatic rollback.
+
+Preview remains separate and the existing remote command targets Preview only:
+
+```powershell
+npm run d1:migrate:remote
+npm run d1:import:remote
+```
+
+Never use these Preview commands for Production. No remote migration, export, or import was run as part of this local code change.
+
+## Cloudflare Pages configuration
+
+For the Pages project `raj-real-estate`, configure the Git build:
+
+| Setting | Value |
+|---|---|
+| Build command | `npm run build:pages` |
+| Build output directory | `dist` |
+| Production D1 binding | `DB` → `raj-real-estate-production` / `3d397e97-2db9-4d46-a2b6-77084ead2cec` |
+| Preview D1 binding | `DB` → `raj-real-estate-preview` / `95ff6066-79bf-4a7b-bbbb-2b67a13948ee` |
+
+The repository's `wrangler.jsonc` keeps the default/local and Preview `DB` binding on the Preview database and the explicit Production environment on the Production database. Cloudflare's live Pages settings are separate deployment metadata and were not changed or verified by this code release. Before any deployment, verify `DB` separately in the Pages Preview and Production environments; never select the Preview database for Production.
+
+Configure these values as separate encrypted secrets in both Preview and Production as appropriate:
+
+| Secret | Purpose |
+|---|---|
+| `GITHUB_TOKEN` | Encrypted server-side secret for GitHub Contents API image uploads, replacements, and deletions. Use a fine-grained token restricted to `sharmalokesh2949w/Raj-Real-Estate` with only the required Contents read/write permission. |
+
+Set each secret in **Workers & Pages → Pages project → Settings → Variables and Secrets**, in the correct environment. Never put secret values in `wrangler.jsonc`, `wrangler.local.jsonc`, `.env.example`, browser code, logs, or Git. `DB` is a D1 binding, not a secret. `GITHUB_OWNER`, `GITHUB_REPO`, `GITHUB_BRANCH`, and `GITHUB_UPLOAD_DIR` are non-secret configuration values. Preview image writes target `combined-integration`; Production image writes target `main`. Image writes create repository commits, so confirm the environment-specific branch before enabling uploads. If `GITHUB_BRANCH` is unset, image storage is disabled.
+
+GitHub image writes require Contents read/write access to the configured repository and branch. The API validates PNG/JPEG/GIF/WebP signatures and limits images to 5 MB. New files are placed in `/uploads/`; replacements require the existing GitHub SHA; deletion is refused while CMS content references the file. Do not test uploads until the GitHub secret and target branch are deliberately configured.
+
+## CMS and first administrator
+
+The admin UI is served at `/admin/`. Pages Functions protect admin APIs with scrypt password verification, hashed session tokens, `HttpOnly; Secure; SameSite=Strict` cookies, same-origin checks for mutations, and login rate limiting. Unauthenticated admin API requests return `401`.
+
+Public enquiry and contact forms are stored in D1's `inquiries` table. Career form submissions are stored in `career_applications`, including name, phone, email, address, qualification, experience, applied position, resume URL, and cover letter. Authenticated administrators can search applications and update their status in the Careers module. The local Express adapter uses the same fields in its local SQLite database. Legacy Google Sheets records, if any, are not imported, deleted, or otherwise changed by this code update.
+
+The importer excludes admin accounts, hashes, sessions, login attempts, and rate-limit state. Whether an administrator already exists in the source or Production D1 is unverified. Local, Preview, and Production administrators are separate. The `npm run admin:create:remote` helper targets Preview only. The Production-only `npm run admin:create:production` helper verifies the configured Production database, prompts for an email and hidden password twice, checks for an exact-email duplicate, and inserts without updating or deleting an existing account. It creates a new administrator; it does not migrate or reset an existing account. Do not run it until the Production schema, existing admin records, and authorized account identity have been verified and a separate operation is approved. The selected password must be supplied by the administrator; this code does not invent credentials.
+
+### Read-only Production preflight
+
+After separate authorization to perform read-only checks, use the exact Production database and inspect only metadata/schema and aggregate counts. Do not print administrator emails, password hashes, enquiry data, or secret values:
+
+```powershell
+npx wrangler d1 info raj-real-estate-production --env production --json
+npx wrangler d1 migrations list raj-real-estate-production --remote --env production
+npx wrangler d1 execute raj-real-estate-production --remote --env production --command "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'index') ORDER BY type, name" --json
+```
+
+Only after confirming the schema is compatible, the migration history is understood, and a private backup is verified should an operator consider the two migrations in order. If tables or migration records already exist, stop and reconcile them first; do not reset migration history or drop/replace tables. After migration, verify required tables/indexes and use aggregate-only checks to confirm administrator presence before deciding whether provisioning is necessary.
+
+### Backup and rollback
+
+Before any authorized Production write, make and privately verify a D1 export using the backup procedure above. Keep the export outside the repository and `dist/`; it can contain personal data. If deployment fails, restore service code by reverting/redeploying the previous static release while leaving additive D1 schema/data intact. Do not roll back by dropping tables or deleting rows. Correct schema issues with a reviewed forward migration; a backup is recovery protection, not permission to overwrite the live database.
+
+## Historical Apps Script deployment
+
+The application no longer calls Google Sheets or Google Apps Script, and `GOOGLE_SCRIPT_URL` is not a required application secret. The repository history contains a tracked `.env` from an earlier commit; its deletion does not erase historical copies. The previously configured Apps Script URL was reported as exposed. Removing the application integration does not revoke that external deployment.
+
+If the old deployment is still active, revoke it separately:
+
+1. Open the Apps Script project that owns the old web-app deployment.
+2. Select **Deploy → Manage deployments** and identify the exposed deployment without sharing or copying its URL.
+3. Archive or revoke it and verify it no longer accepts requests. Do not create a replacement deployment or configure a Cloudflare URL secret for this application.
+
+The old deployment's revocation status has not been verified by this code change. Also rotate any other credentials that were stored in the historical `.env`.
+
+## Routes and content preservation
+
+The build keeps every existing root HTML page, all 12 project HTML files, all checked-in `css/`, `js/`, and image assets, `Propertys/`, the admin UI, `_redirects`, `CNAME`, and the CMS project template at their original relative paths. Pages Functions serve the clean project and blog routes; legacy project `.html` paths redirect while retaining query strings. `/projects/navimumbai` redirects to `/projects/navi-mumbai` and preserves its query string.
+
+No frontend design, text, navigation, project content, or checked-in image was changed for this migration. The old Navi Mumbai navigation-order assertion was corrected to reflect the existing navigation; project categories and existing project URLs remain separately tested.
+
+## Deployment checklist
+
+1. Review the changed-file list and ensure `.env`, `.dev.vars`, database files, and generated `dist/` are not staged.
+2. Push only to a reviewed feature branch; do not push secrets. Deleting `.env` from the current revision does not remove its contents from Git history.
+3. Configure the Preview `DB` binding and Preview secrets in Cloudflare. Do not configure Production to use the Preview database.
+4. Run the Git-connected Pages Preview build and test public pages, clean/legacy project routes, `/api/health`, published APIs, admin login/session/logout, CRUD, forms, and rate limits.
+5. Revoke the historical Apps Script deployment if it remains active; the website no longer depends on it.
+6. Review and separately authorize the additive career-applications D1 migration for Preview and Production before deploying the updated CMS.
+7. Confirm the Production D1 binding and schema, create a private export backup, and review the importer dry-run before any separately authorized data import.
+8. Test Production-only configuration without changing DNS or switching traffic. Production readiness is not established by local tests alone.
+
+Do not deploy to Production, run remote migrations/imports, push, or change DNS until the required account access, database, secrets, and approval are in place.

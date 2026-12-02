@@ -5,13 +5,19 @@ const path = require("node:path");
 const { after, before, test } = require("node:test");
 const { DatabaseSync } = require("node:sqlite");
 const axios = require("axios");
+const dotenv = require("dotenv");
 
 const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "raj-real-estate-cms-"));
 process.env.CMS_DATA_DIR = dataDirectory;
 process.env.CMS_DATABASE_PATH = path.join(dataDirectory, "cms.sqlite");
 process.env.CMS_UPLOAD_DIR = path.join(dataDirectory, "uploads");
+const originalGoogleScriptUrl = process.env.GOOGLE_SCRIPT_URL;
+process.env.GOOGLE_SCRIPT_URL = "http://127.0.0.1:1/test-only";
 
+const originalDotenvConfig = dotenv.config;
+dotenv.config = () => ({ parsed: {} });
 const { app, db } = require("../server");
+dotenv.config = originalDotenvConfig;
 const { databasePath } = require("../cms/database");
 const { registerAdmin } = require("../cms/auth");
 
@@ -37,6 +43,8 @@ after(async () => {
     if (server) await new Promise(resolve => server.close(resolve));
     if (!databaseClosed) db.close();
     fs.rmSync(dataDirectory, { recursive: true, force: true });
+    if (originalGoogleScriptUrl === undefined) delete process.env.GOOGLE_SCRIPT_URL;
+    else process.env.GOOGLE_SCRIPT_URL = originalGoogleScriptUrl;
 });
 
 async function request(pathname, {

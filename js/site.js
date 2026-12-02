@@ -1,10 +1,11 @@
-const CMS_API_BASE_URL = window.RAJ_API_BASE_URL ||
-    (["localhost", "127.0.0.1"].includes(window.location.hostname)
-        ? window.location.origin
-        : "https://raj-real-estate.onrender.com");
+const CMS_API_BASE_URL = (window.RAJ_API_BASE_URL || window.location.origin).replace(/\/$/, "");
+
+function publicApiUrl(path) {
+    return `${CMS_API_BASE_URL}${path}`;
+}
 
 function cmsApiUrl(path) {
-    return `${CMS_API_BASE_URL.replace(/\/$/, "")}/api/cms${path}`;
+    return publicApiUrl(`/api/cms${path}`);
 }
 
 function cmsElement(tagName, className, text) {
@@ -88,6 +89,37 @@ function projectCard(project, featured, fallbackImage = "") {
     column.append(card);
 
     return column;
+}
+
+function renderCmsProjectGrid(grid, projects) {
+    if (!grid) return;
+
+    const fallbackImages = new Map();
+    grid.querySelectorAll(".project-card").forEach(card => {
+        const link = card.querySelector('a[href^="/projects/"]');
+        const image = card.querySelector("img");
+        const slug = link
+            ?.getAttribute("href")
+            ?.match(/^\/projects\/([^/?#]+)/)?.[1];
+        const imagePath = image?.getAttribute("src");
+
+        if (slug && imagePath) fallbackImages.set(slug.toLowerCase(), imagePath);
+    });
+
+    grid.replaceChildren(
+        ...projects.map(project => {
+            const slug = (project.slug || "").toLowerCase();
+            return projectCard(project, false, fallbackImages.get(slug) || "");
+        })
+    );
+    window.dispatchEvent(new Event("cms:projects-updated"));
+}
+
+function renderFeaturedProjects(featuredRow, projects) {
+    if (!featuredRow) return;
+
+    const featuredProjects = projects.filter(project => project.featured);
+    featuredRow.replaceChildren(...featuredProjects.map(project => projectCard(project, true)));
 }
 
 
@@ -357,49 +389,14 @@ async function initializeCmsPublicContent() {
    
 if (isProjectsPage) {
     const grid = document.getElementById("projectsGrid");
-
-    if (grid) {
-        const fallbackImages = new Map();
-
-        // Purane HTML cards se images aur project slugs save karein
-        grid.querySelectorAll(".project-card").forEach(card => {
-            const link = card.querySelector('a[href^="/projects/"]');
-            const image = card.querySelector("img");
-
-            const slug = link
-                ?.getAttribute("href")
-                ?.match(/^\/projects\/([^/?#]+)/)?.[1];
-
-            const imagePath = image?.getAttribute("src");
-
-            if (slug && imagePath) {
-                fallbackImages.set(slug.toLowerCase(), imagePath);
-            }
-        });
-
-        // CMS cards ko original images ke fallback ke saath render karein
-        grid.replaceChildren(
-            ...projects.map(project => {
-                const slug = (project.slug || "").toLowerCase();
-                const fallbackImage = fallbackImages.get(slug) || "";
-
-                return projectCard(project, false, fallbackImage);
-            })
-        );
-
-        window.dispatchEvent(new Event("cms:projects-updated"));
-    }
+    renderCmsProjectGrid(grid, projects);
 }
-
 
     const featuredHeading = [...document.querySelectorAll("h2")].find(element =>
         element.textContent.trim() === "Featured Listings"
     );
     const featuredRow = featuredHeading?.closest("section")?.querySelector(".row.g-4");
-    if (featuredRow) {
-        featuredRow.replaceChildren(...projects.filter(project => project.featured)
-            .map(project => projectCard(project, true)));
-    }
+    renderFeaturedProjects(featuredRow, projects);
 
     if (projectPath) {
         const response = await fetch(cmsApiUrl(`/public/projects/${encodeURIComponent(projectPath[1])}`));
@@ -644,7 +641,7 @@ document.addEventListener("DOMContentLoaded", () => {
             feedback.textContent = "Submitting your application...";
 
             try {
-                const response = await fetch(`${CMS_API_BASE_URL.replace(/\/$/, "")}/api/career`, {
+                const response = await fetch(publicApiUrl("/api/career"), {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(payload)
@@ -719,7 +716,7 @@ document.querySelectorAll(".sheet-form").forEach(form => {
         };
 
         try {
-            const response = await fetch(`${CMS_API_BASE_URL.replace(/\/$/, "")}/api/inquiry`, {
+            const response = await fetch(publicApiUrl("/api/inquiry"), {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload)

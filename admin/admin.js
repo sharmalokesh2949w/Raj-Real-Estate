@@ -6,7 +6,10 @@ const state = {
     searchTimer: null,
     inquiryPage: 1,
     inquiryPages: 1,
-    inquirySearchTimer: null
+    inquirySearchTimer: null,
+    careerPage: 1,
+    careerPages: 1,
+    careerSearchTimer: null
 };
 const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById("projectModal"));
 
@@ -70,6 +73,31 @@ async function request(path, options = {}) {
     return payload;
 }
 
+async function uploadImage(file, replacePath) {
+    const formData = new FormData();
+    formData.append("image", file);
+    if (replacePath) formData.append("replacePath", replacePath);
+    return request("/admin/uploads", { method: "POST", body: formData });
+}
+
+async function deleteImage(path, button) {
+    if (!path.trim() || !window.confirm(`Delete ${path.trim()} from GitHub? The CMS will reject deletion while content still references it.`)) {
+        return;
+    }
+    button.disabled = true;
+    try {
+        await request("/admin/uploads", {
+            method: "DELETE",
+            body: JSON.stringify({ path: path.trim() })
+        });
+        notify("Unused image deletion committed to GitHub.");
+    } catch (error) {
+        notify(error.message, true);
+    } finally {
+        button.disabled = false;
+    }
+}
+
 function statusPill(status) {
     const pill = document.createElement("span");
     pill.className = `status-pill status-${status}`;
@@ -97,6 +125,7 @@ function setView(name) {
     const heading = {
         dashboard: "Dashboard",
         inquiries: "Enquiries",
+        careers: "Career applications",
         projects: "Projects",
         blog: "Blog posts",
         pages: "Page SEO",
@@ -104,11 +133,12 @@ function setView(name) {
     }[name];
     const pageHeading = document.getElementById("pageHeading");
     pageHeading.textContent = heading;
-    pageHeading.hidden = ["inquiries", "projects", "blog", "pages", "settings"].includes(name);
+    pageHeading.hidden = ["inquiries", "careers", "projects", "blog", "pages", "settings"].includes(name);
     document.getElementById("sidebar").classList.remove("open");
 
     if (name === "dashboard") loadDashboard();
     if (name === "inquiries") loadInquiries();
+    if (name === "careers") loadCareerApplications();
     if (name === "projects") loadProjects();
     if (name === "blog") loadBlogPosts();
     if (name === "pages") loadPages();
@@ -122,13 +152,14 @@ async function loadDashboard() {
         textContent: "Loading content summary..."
     }));
     try {
-        const { projects, pages, blog, inquiries } = await request("/admin/summary");
+        const { projects, pages, blog, inquiries, careers } = await request("/admin/summary");
         const values = [
             ["Published projects", projects.published || 0, "Visible on the public portfolio"],
             ["Draft projects", projects.draft || 0, "Not shown to public visitors"],
             ["Managed pages", pages.published || 0, "Page metadata and publication controls"],
             ["Published articles", blog.published || 0, `${blog.draft || 0} unpublished drafts`],
-            ["Enquiries", Object.values(inquiries || {}).reduce((total, count) => total + count, 0), `${inquiries?.new || 0} new`]
+            ["Enquiries", Object.values(inquiries || {}).reduce((total, count) => total + count, 0), `${inquiries?.new || 0} new`],
+            ["Career applications", Object.values(careers || {}).reduce((total, count) => total + count, 0), `${careers?.new || 0} new`]
         ];
         cards.replaceChildren(...values.map(([label, count, note]) => {
             const column = document.createElement("div");
@@ -247,6 +278,114 @@ async function loadInquiries() {
     } catch (error) {
         tableMessage(rows, 4, error.message);
         document.getElementById("inquiryPaginationLabel").textContent = "Could not load enquiries.";
+    }
+}
+
+async function loadCareerApplications() {
+    const rows = document.getElementById("careerRows");
+    tableMessage(rows, 4, "Loading career applications...");
+    const query = new URLSearchParams({
+        page: String(state.careerPage),
+        status: document.getElementById("careerStatusFilter").value,
+        search: document.getElementById("careerSearch").value.trim()
+    });
+    try {
+        const result = await request(`/admin/careers?${query}`);
+        state.careerPage = result.page;
+        state.careerPages = Math.max(1, result.pages);
+        document.getElementById("careerPaginationLabel").textContent =
+            `${result.total} applications · Page ${result.page} of ${result.pages}`;
+        document.getElementById("careersPrevious").disabled = result.page <= 1;
+        document.getElementById("careersNext").disabled = result.page >= result.pages;
+
+        if (!result.applications.length) {
+            tableMessage(rows, 4, "No applications match this filter.");
+            return;
+        }
+
+        rows.replaceChildren(...result.applications.map(application => {
+            const row = document.createElement("tr");
+            const applicant = document.createElement("td");
+            const name = document.createElement("strong");
+            name.textContent = application.name;
+            const phone = document.createElement("div");
+            phone.textContent = application.phone;
+            applicant.append(name, phone);
+            if (application.email) {
+                const email = document.createElement("div");
+                email.textContent = application.email;
+                applicant.append(email);
+            }
+
+            const details = document.createElement("td");
+            const position = document.createElement("strong");
+            position.textContent = application.applied_position;
+            const qualification = document.createElement("small");
+            qualification.className = "d-block text-secondary";
+            qualification.textContent = `${application.qualification} · ${application.experience}`;
+            const address = document.createElement("small");
+            address.className = "d-block text-secondary";
+            address.textContent = application.address;
+            details.append(position, qualification, address);
+            if (application.resume_url) {
+                let resumeUrl;
+                try {
+                    const parsed = new URL(application.resume_url);
+                    if (parsed.protocol === "https:") resumeUrl = parsed.href;
+                } catch {
+                    resumeUrl = null;
+                }
+                const resume = document.createElement(resumeUrl ? "a" : "small");
+                resume.className = "d-block";
+                resume.textContent = resumeUrl ? "View resume" : "Resume link unavailable";
+                if (resumeUrl) {
+                    resume.href = resumeUrl;
+                    resume.target = "_blank";
+                    resume.rel = "noopener noreferrer";
+                }
+                details.append(resume);
+            }
+            if (application.cover_letter) {
+                const coverLetter = document.createElement("small");
+                coverLetter.className = "d-block text-secondary mt-1";
+                coverLetter.textContent = application.cover_letter;
+                details.append(coverLetter);
+            }
+
+            const received = document.createElement("td");
+            received.textContent = new Date(application.submitted_at).toLocaleString();
+            const statusCell = document.createElement("td");
+            const status = document.createElement("select");
+            status.className = "form-select form-select-sm";
+            status.setAttribute("aria-label", `Status for career application from ${application.name}`);
+            for (const [value, label] of [["new", "New"], ["contacted", "Contacted"], ["closed", "Closed"]]) {
+                const option = document.createElement("option");
+                option.value = value;
+                option.textContent = label;
+                status.append(option);
+            }
+            status.value = application.status;
+            status.addEventListener("change", async () => {
+                status.disabled = true;
+                try {
+                    await request(`/admin/careers/${application.id}/status`, {
+                        method: "PATCH",
+                        body: JSON.stringify({ status: status.value })
+                    });
+                    notify("Career application status updated.");
+                    await Promise.all([loadCareerApplications(), loadDashboard()]);
+                } catch (error) {
+                    notify(error.message, true);
+                    await loadCareerApplications();
+                }
+            });
+            statusCell.append(status);
+            row.append(applicant, details, received, statusCell);
+            return row;
+        }));
+    } catch (error) {
+        tableMessage(rows, 4, error.message);
+        document.getElementById("careerPaginationLabel").textContent = "Could not load career applications.";
     }
 }
 
@@ -623,6 +762,25 @@ document.getElementById("inquiriesNext").addEventListener("click", () => {
     state.inquiryPage = Math.min(state.inquiryPages, state.inquiryPage + 1);
     loadInquiries();
 });
+document.getElementById("careerStatusFilter").addEventListener("change", () => {
+    state.careerPage = 1;
+    loadCareerApplications();
+});
+document.getElementById("careerSearch").addEventListener("input", () => {
+    window.clearTimeout(state.careerSearchTimer);
+    state.careerSearchTimer = window.setTimeout(() => {
+        state.careerPage = 1;
+        loadCareerApplications();
+    }, 250);
+});
+document.getElementById("careersPrevious").addEventListener("click", () => {
+    state.careerPage = Math.max(1, state.careerPage - 1);
+    loadCareerApplications();
+});
+document.getElementById("careersNext").addEventListener("click", () => {
+    state.careerPage = Math.min(state.careerPages, state.careerPage + 1);
+    loadCareerApplications();
+});
 
 document.getElementById("loginForm").addEventListener("submit", async event => {
     event.preventDefault();
@@ -702,18 +860,21 @@ document.getElementById("uploadBlogImageButton").addEventListener("click", async
     button.disabled = true;
     button.textContent = "Uploading...";
     try {
-        const formData = new FormData();
-        formData.append("image", file);
-        const { image } = await request("/admin/uploads", { method: "POST", body: formData });
+        const replacePath = document.getElementById("blogReplaceImagePath").value.trim();
+        const { image } = await uploadImage(file, replacePath);
         document.getElementById("blogFeaturedImage").value = image.url;
         document.getElementById("blogUpload").value = "";
-        notify("Featured image uploaded to persistent CMS storage.");
+        notify("Featured image committed to GitHub. It will be served after the Pages deployment completes.");
     } catch (error) {
         notify(error.message, true);
     } finally {
         button.disabled = false;
         button.textContent = "Upload";
     }
+});
+
+document.getElementById("deleteBlogImageButton").addEventListener("click", event => {
+    deleteImage(document.getElementById("blogDeleteImagePath").value, event.currentTarget);
 });
 
 document.getElementById("projectName").addEventListener("input", event => {
@@ -775,9 +936,8 @@ document.getElementById("uploadImageButton").addEventListener("click", async eve
     button.disabled = true;
     button.textContent = "Uploading...";
     try {
-        const formData = new FormData();
-        formData.append("image", file);
-        const { image } = await request("/admin/uploads", { method: "POST", body: formData });
+        const replacePath = document.getElementById("projectReplaceImagePath").value.trim();
+        const { image } = await uploadImage(file, replacePath);
         const cardImage = document.getElementById("projectCardImage");
         const gallery = document.getElementById("projectGallery");
         if (!document.getElementById("addUploadToGallery").checked || !cardImage.value) {
@@ -789,13 +949,17 @@ document.getElementById("uploadImageButton").addEventListener("click", async eve
             gallery.value = paths.join("\n");
         }
         document.getElementById("projectUpload").value = "";
-        notify("Image uploaded to persistent CMS storage.");
+        notify("Image committed to GitHub. It will be served after the Pages deployment completes.");
     } catch (error) {
         notify(error.message, true);
     } finally {
         button.disabled = false;
         button.textContent = "Upload image";
     }
+});
+
+document.getElementById("deleteProjectImageButton").addEventListener("click", event => {
+    deleteImage(document.getElementById("projectDeleteImagePath").value, event.currentTarget);
 });
 
 document.getElementById("projectSearch").addEventListener("input", () => {

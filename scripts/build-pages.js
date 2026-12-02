@@ -42,6 +42,7 @@ const requiredFiles = [
     "css/custom.css",
     "images/logo.png",
     "images/favicon.jpg",
+    "cms/project-template.html",
     "Propertys/index.html",
     "projects/aerocrystal.html",
     "projects/happy-aerocity.html",
@@ -186,6 +187,7 @@ function buildPages() {
             const sourcePath = path.join(root, relativePath);
             if (fs.existsSync(sourcePath)) copyFile(relativePath, stageDirectory);
         }
+        copyFile("cms/project-template.html", stageDirectory);
         for (const [relativeDirectory, extensions] of Object.entries(publicDirectories)) {
             copyDirectory(relativeDirectory, stageDirectory, extensions);
         }

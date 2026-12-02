@@ -1,10 +1,11 @@
 
+function inquiryApiUrl(baseUrl, origin) {
+  return `${(baseUrl || origin).replace(/\/$/, "")}/api/inquiry`;
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   // Backend API URL
-  const API_ROOT = (window.RAJ_API_BASE_URL || (["localhost", "127.0.0.1"].includes(window.location.hostname)
-    ? window.location.origin
-    : "https://raj-real-estate.onrender.com")).replace(/\/$/, "");
- const API_URL = "https://docs.google.com/spreadsheets/d/1pc3-N7E52Ohrc33y5rDfolg7j40ln7kue1St8HVEDj0/edit?usp=sharing";
+  const API_URL = inquiryApiUrl(window.RAJ_API_BASE_URL, window.location.origin);
   // Add popup styles
   const styles = `
     #inquiry-popup-overlay {
