@@ -162,7 +162,7 @@ Before any authorized Production write, make and privately verify a D1 export us
 
 ## Historical Apps Script deployment
 
-The application no longer calls Google Sheets or Google Apps Script, and `GOOGLE_SCRIPT_URL` is not a required application secret. The repository history contains a tracked `.env` from an earlier commit; its deletion does not erase historical copies. The previously configured Apps Script URL was reported as exposed. Removing the application integration does not revoke that external deployment.
+The application no longer calls Google Sheets or Google Apps Script, and `GOOGLE_SCRIPT_URL` is not a required application secret. This code release does not inspect or change `.env` or address any previously exposed credentials. The previously configured Apps Script URL was reported as exposed. Removing the application integration does not revoke that external deployment.
 
 If the old deployment is still active, revoke it separately:
 
@@ -170,18 +170,18 @@ If the old deployment is still active, revoke it separately:
 2. Select **Deploy → Manage deployments** and identify the exposed deployment without sharing or copying its URL.
 3. Archive or revoke it and verify it no longer accepts requests. Do not create a replacement deployment or configure a Cloudflare URL secret for this application.
 
-The old deployment's revocation status has not been verified by this code change. Also rotate any other credentials that were stored in the historical `.env`.
+The old deployment's revocation status has not been verified by this code change. Rotate any credentials that may have been stored there.
 
 ## Routes and content preservation
 
 The build keeps every existing root HTML page, all 12 project HTML files, all checked-in `css/`, `js/`, and image assets, `Propertys/`, the admin UI, `_redirects`, `CNAME`, and the CMS project template at their original relative paths. Pages Functions serve the clean project and blog routes; legacy project `.html` paths redirect while retaining query strings. `/projects/navimumbai` redirects to `/projects/navi-mumbai` and preserves its query string.
 
-No frontend design, text, navigation, project content, or checked-in image was changed for this migration. The old Navi Mumbai navigation-order assertion was corrected to reflect the existing navigation; project categories and existing project URLs remain separately tested.
+No frontend design, text, navigation, project content, or checked-in image was changed for this migration. The Production HEAD navbar contains Home, About Us, Projects, Why Us, and Blog, but no city links. A legacy integration-test assertion expects Navi Mumbai and Jaipur links in that navbar and remains a known baseline mismatch; this release preserves the existing navigation while testing city project routes and categories separately.
 
 ## Deployment checklist
 
 1. Review the changed-file list and ensure `.env`, `.dev.vars`, database files, and generated `dist/` are not staged.
-2. Push only to a reviewed feature branch; do not push secrets. Deleting `.env` from the current revision does not remove its contents from Git history.
+2. Push only to a reviewed feature branch; do not push secrets. Any credentials that may have been stored in `.env` require separate rotation or revocation; this release does not touch that file.
 3. Configure the Preview `DB` binding and Preview secrets in Cloudflare. Do not configure Production to use the Preview database.
 4. Run the Git-connected Pages Preview build and test public pages, clean/legacy project routes, `/api/health`, published APIs, admin login/session/logout, CRUD, forms, and rate limits.
 5. Revoke the historical Apps Script deployment if it remains active; the website no longer depends on it.
