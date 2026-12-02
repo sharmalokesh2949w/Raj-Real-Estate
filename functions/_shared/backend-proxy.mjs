@@ -19,6 +19,8 @@ export async function proxyToBackend(request, { rewriteOrigin = false } = {}) {
         "host",
         "connection",
         "keep-alive",
+        "authorization",
+        "cookie",
         "proxy-authorization",
         "te",
         "trailer",

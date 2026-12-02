@@ -771,7 +771,7 @@ document.getElementById("uploadBlogImageButton").addEventListener("click", async
     const button = event.currentTarget;
     button.disabled = true;
     button.textContent = "Uploading...";
-    setUploadStatus("blogUploadStatus", "Uploading image to Cloudinary…");
+    setUploadStatus("blogUploadStatus", "Uploading image…");
     try {
         const formData = new FormData();
         formData.append("image", file);
@@ -853,7 +853,7 @@ document.getElementById("uploadImageButton").addEventListener("click", async eve
     const button = event.currentTarget;
     button.disabled = true;
     button.textContent = "Uploading...";
-    setUploadStatus("projectUploadStatus", "Uploading image to Cloudinary…");
+    setUploadStatus("projectUploadStatus", "Uploading image…");
     try {
         const formData = new FormData();
         formData.append("image", file);

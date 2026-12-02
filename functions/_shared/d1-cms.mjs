@@ -54,6 +54,12 @@ function resultRows(result) {
     return Array.isArray(result?.results) ? result.results : [];
 }
 
+function normalizeImagePath(value) {
+    return typeof value === "string"
+        ? value.replace(/^\/{2,}(?=(?:images|uploads)\/)/, "/")
+        : value;
+}
+
 async function readJson(request) {
     const declaredLength = Number(request.headers.get("content-length") || 0);
     if (declaredLength > MAX_JSON_BYTES) throw new ValidationError("Request body is too large.");
@@ -261,7 +267,10 @@ function projectFromRow(row) {
     return {
         ...row,
         page_path: `/projects/${row.slug}`,
-        gallery: JSON.parse(row.gallery_json),
+        card_image: normalizeImagePath(row.card_image),
+        gallery: JSON.parse(row.gallery_json).map(normalizeImagePath),
+        layout_image: normalizeImagePath(row.layout_image),
+        map_image: normalizeImagePath(row.map_image),
         amenities: JSON.parse(row.amenities_json),
         featured: Boolean(row.featured)
     };
@@ -274,7 +283,20 @@ function pageFromRow(row) {
         page.content = JSON.parse(page.content_json);
         delete page.content_json;
     }
+    if (page.content && typeof page.content === "object" && !Array.isArray(page.content)) {
+        for (const [key, value] of Object.entries(page.content)) {
+            if (key.toLowerCase().includes("image") && typeof value === "string") {
+                page.content[key] = normalizeImagePath(value);
+            }
+        }
+    }
     return page;
+}
+
+function blogFromRow(row) {
+    return row
+        ? { ...row, featured_image: normalizeImagePath(row.featured_image) }
+        : row;
 }
 
 async function requireSameOrigin(request) {
@@ -537,7 +559,7 @@ async function publicCmsRoute(request, env, parts) {
                 ORDER BY published_at DESC, title COLLATE NOCASE ASC
             `).all();
             return jsonResponse({
-                posts: resultRows(result),
+                posts: resultRows(result).map(blogFromRow),
                 cloudinaryCloudName: env.CLOUDINARY_CLOUD_NAME || ""
             });
         }
@@ -549,7 +571,7 @@ async function publicCmsRoute(request, env, parts) {
             `).bind(rest[0]).first();
             if (!post) return errorResponse("Blog post not found.", 404);
             return jsonResponse({
-                post,
+                post: blogFromRow(post),
                 cloudinaryCloudName: env.CLOUDINARY_CLOUD_NAME || ""
             });
         }
@@ -642,6 +664,108 @@ async function cloudinarySignature(parameters, apiSecret) {
     return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function previewGithubConfiguration(env) {
+    const owner = env.GITHUB_OWNER;
+    const repo = env.GITHUB_REPO;
+    const branch = env.GITHUB_BRANCH;
+    const directory = env.GITHUB_UPLOAD_DIR;
+    if (env.APP_ENV !== "preview" ||
+        env.GITHUB_ENVIRONMENT !== "preview" ||
+        branch !== "combined-integration" ||
+        owner !== "sharmalokesh2949w" ||
+        repo !== "Raj-Real-Estate" ||
+        directory !== "uploads" ||
+        !env.GITHUB_TOKEN) {
+        return null;
+    }
+    return { owner, repo, branch, directory, token: env.GITHUB_TOKEN };
+}
+
+function base64(bytes) {
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    return btoa(binary);
+}
+
+function githubUploadFailure(status) {
+    if (status === 401 || status === 403) {
+        return errorResponse("GitHub rejected the upload credentials or repository permissions.", 502);
+    }
+    if (status === 409 || status === 422) {
+        return errorResponse("GitHub could not save the image. Please try again.", 409);
+    }
+    if (status === 429) {
+        return errorResponse("GitHub API rate limit reached. Try again later.", 503);
+    }
+    return errorResponse("GitHub image storage is temporarily unavailable.", 502);
+}
+
+async function uploadPreviewGithubImage(request, env) {
+    const config = previewGithubConfiguration(env);
+    if (!config) {
+        return errorResponse("Preview GitHub image storage is not safely configured.", 503);
+    }
+
+    const { file, format } = await readUploadForm(request);
+    const filePath = `${config.directory}/${crypto.randomUUID()}.${format.extension}`;
+    const url = new URL(
+        `https://api.github.com/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${filePath
+            .split("/")
+            .map(encodeURIComponent)
+            .join("/")}`
+    );
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let response;
+    try {
+        response = await fetch(url, {
+            method: "PUT",
+            headers: {
+                Accept: "application/vnd.github+json",
+                Authorization: `Bearer ${config.token}`,
+                "Content-Type": "application/json",
+                "X-GitHub-Api-Version": "2022-11-28"
+            },
+            body: JSON.stringify({
+                message: `Upload CMS image ${filePath.slice(config.directory.length + 1)}`,
+                content: base64(bytes),
+                branch: config.branch
+            }),
+            signal: AbortSignal.timeout(20_000)
+        });
+    } catch (error) {
+        console.error(
+            "GitHub image upload request failed:",
+            error instanceof Error ? error.name : "UnknownError"
+        );
+        return errorResponse("GitHub image storage is temporarily unavailable.", 502);
+    }
+    if (!response.ok) return githubUploadFailure(response.status);
+
+    let result;
+    try {
+        result = await response.json();
+    } catch (error) {
+        console.error(
+            "GitHub image upload returned invalid metadata:",
+            error instanceof Error ? error.name : "UnknownError"
+        );
+        return errorResponse("GitHub image storage returned invalid metadata.", 502);
+    }
+    if (result?.content?.path !== filePath || typeof result.content.sha !== "string") {
+        console.error("GitHub image upload returned unexpected metadata.");
+        return errorResponse("GitHub image storage returned invalid metadata.", 502);
+    }
+    return jsonResponse({
+        image: {
+            url: `/${filePath}`,
+            format: format.extension,
+            bytes: file.size
+        }
+    }, 201);
+}
+
 async function uploadCloudinaryImage(request, env) {
     const cloudName = env.CLOUDINARY_CLOUD_NAME || "";
     const apiKey = env.CLOUDINARY_API_KEY || "";
@@ -707,6 +831,9 @@ async function handleAdminRoute(request, env, parts) {
     const method = request.method;
 
     if (resource === "uploads" && !rest.length && method === "POST") {
+        if (env.APP_ENV === "preview" || env.GITHUB_ENVIRONMENT === "preview") {
+            return uploadPreviewGithubImage(request, env);
+        }
         return uploadCloudinaryImage(request, env);
     }
 
@@ -824,7 +951,7 @@ async function handleAdminRoute(request, env, parts) {
             FROM cms_blog_posts
             ORDER BY updated_at DESC, title COLLATE NOCASE ASC
         `).all();
-        return jsonResponse({ posts: resultRows(result) });
+        return jsonResponse({ posts: resultRows(result).map(blogFromRow) });
     }
 
     if (resource === "blog" && !rest.length && method === "POST") {
@@ -844,7 +971,7 @@ async function handleAdminRoute(request, env, parts) {
         if (!result.meta?.changes) return errorResponse("That post URL is already in use.", 409);
         const created = await db.prepare("SELECT * FROM cms_blog_posts WHERE slug = ?")
             .bind(post.slug).first();
-        return jsonResponse({ post: created }, 201);
+        return jsonResponse({ post: blogFromRow(created) }, 201);
     }
 
     if (resource === "blog" && rest.length === 1 && method === "PUT") {
@@ -869,7 +996,7 @@ async function handleAdminRoute(request, env, parts) {
         ).run();
         const updated = await db.prepare("SELECT * FROM cms_blog_posts WHERE slug = ?")
             .bind(post.slug).first();
-        return jsonResponse({ post: updated });
+        return jsonResponse({ post: blogFromRow(updated) });
     }
 
     if (resource === "blog" && rest.length === 1 && method === "DELETE") {
@@ -1123,6 +1250,21 @@ async function checkPublicSubmissionRateLimit(request, db, now) {
         : null;
 }
 
+async function checkPublicSubmissionRateLimitSafely(request, db, now, route) {
+    try {
+        return await checkPublicSubmissionRateLimit(request, db, now);
+    } catch (error) {
+        console.error(
+            `${route} rate limiting failed:`,
+            error instanceof Error ? error.name : "UnknownError"
+        );
+        const message = route === "Career applications"
+            ? "Career applications are temporarily unavailable. Please try again later."
+            : "Enquiry storage is temporarily unavailable.";
+        return errorResponse(message, 503);
+    }
+}
+
 function googleSheetsConfiguration(env) {
     const endpoint = env.GOOGLE_SHEETS_WEB_APP_URL;
     const sharedSecret = env.GOOGLE_SHEETS_SHARED_SECRET;
@@ -1359,7 +1501,9 @@ async function submitInquiry(request, env) {
     }
 
     const now = new Date();
-    const rateLimitError = await checkPublicSubmissionRateLimit(request, env.DB, now);
+    const rateLimitError = await checkPublicSubmissionRateLimitSafely(
+        request, env.DB, now, "Enquiry"
+    );
     if (rateLimitError) return rateLimitError;
     const insert = await env.DB.prepare(`
         INSERT INTO inquiries
@@ -1447,7 +1591,9 @@ async function submitCareer(request, env) {
     }
 
     const now = new Date();
-    const rateLimitError = await checkPublicSubmissionRateLimit(request, env.DB, now);
+    const rateLimitError = await checkPublicSubmissionRateLimitSafely(
+        request, env.DB, now, "Career applications"
+    );
     if (rateLimitError) return rateLimitError;
     const insert = await env.DB.prepare(`
         INSERT INTO career_applications

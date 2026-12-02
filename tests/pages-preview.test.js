@@ -49,6 +49,14 @@ class FakeElement {
         this.children.push(...children);
     }
 
+    closest(selector) {
+        return this.closestElements?.[selector] || null;
+    }
+
+    querySelector(selector) {
+        return this.queryElements?.[selector] || null;
+    }
+
     replaceChildren(...children) {
         this._textContent = "";
         this.children = children;
@@ -80,6 +88,7 @@ function runSiteScript() {
 function blogContext(response) {
     const list = new FakeElement("div");
     const requests = [];
+    const errors = [];
     const context = {
         document: {
             createElement: tagName => new FakeElement(tagName),
@@ -88,14 +97,65 @@ function blogContext(response) {
         },
         window: { location: { pathname: "/blog", search: "" } },
         URL,
+        URLSearchParams,
+        console: { error: (...args) => errors.push(args) },
         fetch: async input => {
             requests.push(input);
+            if (response instanceof Error) throw response;
             return response;
         }
     };
     vm.createContext(context);
     vm.runInContext(fs.readFileSync(path.join(root, "js", "blog.js"), "utf8"), context);
-    return { context, list, requests };
+    return { context, list, requests, errors };
+}
+
+function projectsContext(projectsResponse) {
+    const grid = new FakeElement("div");
+    const staticProject = new FakeElement("article");
+    grid.children.push(staticProject);
+
+    const featuredRow = new FakeElement("div");
+    const staticFeaturedProject = new FakeElement("article");
+    featuredRow.children.push(staticFeaturedProject);
+
+    const section = new FakeElement("section");
+    section.queryElements = { ".row.g-4": featuredRow };
+    const heading = new FakeElement("h2");
+    heading.textContent = "Featured Listings";
+    heading.closestElements = { section };
+
+    const requests = [];
+    const context = {
+        document: {
+            body: { dataset: {} },
+            createElement: tagName => new FakeElement(tagName),
+            getElementById: () => grid,
+            querySelector: () => null,
+            querySelectorAll: selector => selector === "h2" ? [heading] : [],
+            addEventListener() {}
+        },
+        window: {
+            location: { origin: "https://preview.pages.test", pathname: "/projects" },
+            dispatchEvent() {}
+        },
+        URL,
+        Event,
+        fetch: async input => {
+            requests.push(input);
+            if (input.endsWith("/public/pages/projects")) {
+                return Response.json({ page: { title: "Projects", content: {} } });
+            }
+            if (input.endsWith("/public/settings")) {
+                return Response.json({ settings: {} });
+            }
+            if (input.endsWith("/public/projects")) return projectsResponse;
+            throw new Error(`Unexpected request: ${input}`);
+        }
+    };
+    vm.createContext(context);
+    vm.runInContext(fs.readFileSync(path.join(root, "js", "site.js"), "utf8"), context);
+    return { context, grid, featuredRow, staticProject, staticFeaturedProject, requests };
 }
 
 test("Pages frontend API configuration keeps only local and Cloudinary image references", () => {
@@ -314,6 +374,60 @@ test("blog listing shows empty and backend error states", async () => {
     const failure = blogContext(new Response("Unavailable", { status: 503 }));
     await vm.runInContext("loadBlogListing()", failure.context);
     assert.match(failure.list.textContent, /Articles could not be loaded/);
+    assert.equal(failure.errors.length, 1);
+    assert.match(failure.errors[0][1].message, /HTTP 503/);
+
+    const networkFailure = blogContext(new Error("network interrupted"));
+    await vm.runInContext("loadBlogListing()", networkFailure.context);
+    assert.match(networkFailure.list.textContent, /Articles could not be loaded/);
+    assert.doesNotMatch(networkFailure.list.textContent, /Loading articles/);
+    assert.equal(networkFailure.errors[0][1].message, "network interrupted");
+
+    const invalidResponse = blogContext(Response.json({}));
+    await vm.runInContext("loadBlogListing()", invalidResponse.context);
+    assert.match(invalidResponse.list.textContent, /Articles could not be loaded/);
+    assert.match(invalidResponse.errors[0][1].message, /invalid posts response/);
+
+    const articleFailure = blogContext(new Response("Unavailable", { status: 503 }));
+    articleFailure.context.window.location = {
+        pathname: "/blog/temporary-article",
+        search: ""
+    };
+    await vm.runInContext("loadBlogArticle()", articleFailure.context);
+    assert.match(articleFailure.list.textContent, /This article could not be loaded/);
+    assert.match(articleFailure.errors[0][1].message, /HTTP 503/);
+
+    const missingArticle = blogContext(new Response("Not found", { status: 404 }));
+    missingArticle.context.window.location = {
+        pathname: "/blog/missing-article",
+        search: ""
+    };
+    await vm.runInContext("loadBlogArticle()", missingArticle.context);
+    assert.match(missingArticle.list.textContent, /This article could not be found/);
+});
+
+test("an empty published-project response clears stale static project and featured cards", async () => {
+    const result = projectsContext(Response.json({ projects: [] }));
+
+    await vm.runInContext("initializeCmsPublicContent()", result.context);
+
+    assert.equal(result.grid.children.length, 0);
+    assert.equal(result.featuredRow.children.length, 0);
+    assert.ok(result.requests.includes(
+        "https://preview.pages.test/api/cms/public/projects"
+    ));
+});
+
+test("a failed published-project request preserves existing static cards", async () => {
+    const result = projectsContext(new Response("Unavailable", { status: 503 }));
+
+    await assert.rejects(
+        () => vm.runInContext("initializeCmsPublicContent()", result.context),
+        /Published projects are unavailable/
+    );
+
+    assert.deepEqual(result.grid.children, [result.staticProject]);
+    assert.deepEqual(result.featuredRow.children, [result.staticFeaturedProject]);
 });
 
 test("Navi Mumbai and Jaipur filter buttons show their intended project categories", () => {

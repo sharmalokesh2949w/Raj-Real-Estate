@@ -412,9 +412,7 @@ async function initializeCmsPublicContent() {
     const featuredRow = featuredHeading?.closest("section")?.querySelector(".row.g-4");
     if (featuredRow) {
         const featuredProjects = projects.filter(project => project.featured);
-        if (featuredProjects.length) {
-            featuredRow.replaceChildren(...featuredProjects.map(project => projectCard(project, true)));
-        }
+        featuredRow.replaceChildren(...featuredProjects.map(project => projectCard(project, true)));
     }
 
     if (projectPath) {

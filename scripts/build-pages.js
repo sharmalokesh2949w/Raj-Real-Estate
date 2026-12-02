@@ -55,6 +55,17 @@ const privateExtensions = new Set([
     ".sqlite",
     ".sqlite3"
 ]);
+const requiredPagesFunctionFiles = [
+    "functions/_middleware.js",
+    "functions/api/[[path]].js",
+    "functions/blog/[slug].js",
+    "functions/projects/[slug].js",
+    "functions/uploads/[[path]].js",
+    "functions/_shared/backend-proxy.mjs",
+    "functions/_shared/d1-auth.mjs",
+    "functions/_shared/d1-cms.mjs"
+];
+const requiredPublicStaticFiles = ["sitemap.xml"];
 
 function isPrivateAssetPath(relativePath) {
     const normalizedPath = relativePath.replace(/\\/g, "/");
@@ -71,12 +82,14 @@ function isPrivateAssetPath(relativePath) {
 
 function isPublicAssetPath(relativePath) {
     const normalizedPath = relativePath.replace(/\\/g, "/");
+    if (/^uploads\/[A-Za-z0-9._-]+\.(?:png|jpe?g|webp)$/i.test(normalizedPath)) return true;
     if (normalizedPath === "cms/project-template.html") return true;
     if (!normalizedPath || isPrivateAssetPath(normalizedPath)) return false;
 
     if (normalizedPath === "CNAME" ||
         normalizedPath === "_headers" ||
-        normalizedPath === "_redirects") {
+        normalizedPath === "_redirects" ||
+        normalizedPath === "sitemap.xml") {
         return true;
     }
 
@@ -97,9 +110,20 @@ function trackedFiles(rootDirectory) {
     return output.split("\0").filter(Boolean);
 }
 
+function validatePagesFunctionSources(rootDirectory) {
+    const missing = requiredPagesFunctionFiles.filter(relativePath => {
+        const sourcePath = path.join(rootDirectory, ...relativePath.split("/"));
+        return !fs.existsSync(sourcePath) || !fs.statSync(sourcePath).isFile();
+    });
+    if (missing.length) {
+        throw new Error(`Pages Function source files are missing: ${missing.join(", ")}`);
+    }
+}
+
 function buildPages({
     rootDirectory = projectRoot,
-    outputDirectory = path.join(rootDirectory, "dist")
+    outputDirectory = path.join(rootDirectory, "dist"),
+    indexedFiles
 } = {}) {
     const resolvedRoot = path.resolve(rootDirectory);
     const resolvedOutput = path.resolve(outputDirectory);
@@ -117,11 +141,21 @@ function buildPages({
     if (outputStat && !outputStat.isDirectory()) {
         throw new Error("Pages output path exists and is not a directory.");
     }
+    validatePagesFunctionSources(resolvedRoot);
+    const sourceFiles = new Set(indexedFiles ?? trackedFiles(resolvedRoot));
+    for (const relativePath of requiredPublicStaticFiles) {
+        const sourcePath = path.join(resolvedRoot, ...relativePath.split("/"));
+        const sourceStat = fs.existsSync(sourcePath) ? fs.lstatSync(sourcePath) : null;
+        if (!sourceStat?.isFile()) {
+            throw new Error(`Required public file is missing: ${relativePath}`);
+        }
+        sourceFiles.add(relativePath);
+    }
     if (outputStat) fs.rmSync(resolvedOutput, { recursive: true, force: true });
     fs.mkdirSync(resolvedOutput, { recursive: true });
 
     const copiedFiles = [];
-    for (const relativePath of trackedFiles(resolvedRoot)) {
+    for (const relativePath of sourceFiles) {
         if (!isPublicAssetPath(relativePath)) continue;
 
         const sourcePath = path.join(resolvedRoot, ...relativePath.split("/"));
@@ -150,4 +184,9 @@ if (require.main === module) {
     }
 }
 
-module.exports = { buildPages, isPrivateAssetPath, isPublicAssetPath };
+module.exports = {
+    buildPages,
+    isPrivateAssetPath,
+    isPublicAssetPath,
+    validatePagesFunctionSources
+};

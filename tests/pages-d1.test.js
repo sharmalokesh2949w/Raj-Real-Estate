@@ -6,8 +6,6 @@ const test = require("node:test");
 const { createHash } = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 const { pathToFileURL } = require("node:url");
-const { blogDrafts, buildImportSql: buildBlogDraftImportSql } =
-    require("../scripts/import-blog-drafts-to-d1");
 const { collectStaticContent } = require("../scripts/import-static-content-to-d1");
 
 const root = path.resolve(__dirname, "..");
@@ -171,13 +169,22 @@ test("Pages Functions use the migrated schema and preserve CMS API behavior loca
             VALUES (?, ?, ?, ?, ?, ?, ?, 'published', ?, ?)
         `).run(
             "verified-blog-post", "Verified Blog", "Blog excerpt", "Blog content", "Testing",
-            "/images/heritage/1.png", "2026-11-04", now, now
+            "//images/heritage/1.png", "2026-11-04", now, now
         );
         database.prepare(`
             INSERT INTO cms_projects
-                (slug, name, page_path, status, updated_at)
-            VALUES (?, ?, ?, 'published', ?)
-        `).run("verified-project", "Verified Project", "/projects/verified-project.html", now);
+                (slug, name, card_image, gallery_json, layout_image, map_image, page_path, status, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'published', ?)
+        `).run(
+            "verified-project",
+            "Verified Project",
+            "//images/heritage/1.png",
+            JSON.stringify(["//images/heritage/1.png", "///uploads/legacy-image.webp"]),
+            "///images/heritage/map.png",
+            "//images/heritage/map.png",
+            "/projects/verified-project.html",
+            now
+        );
 
         const blogResponse = await pagesApi.onRequest({
             request: request("/api/cms/public/blog"),
@@ -186,7 +193,16 @@ test("Pages Functions use the migrated schema and preserve CMS API behavior loca
         const blog = await blogResponse.json();
         assert.equal(blogResponse.status, 200);
         assert.deepEqual(blog.posts.map(post => post.slug), ["verified-blog-post"]);
+        assert.equal(blog.posts[0].featured_image, "/images/heritage/1.png");
         assert.equal(blog.cloudinaryCloudName, "rajtest");
+
+        const blogDetailResponse = await pagesApi.onRequest({
+            request: request("/api/cms/public/blog/verified-blog-post"),
+            env: { DB: db }
+        });
+        const blogDetail = await blogDetailResponse.json();
+        assert.equal(blogDetailResponse.status, 200);
+        assert.equal(blogDetail.post.featured_image, "/images/heritage/1.png");
 
         const projectResponse = await pagesApi.onRequest({
             request: request("/api/cms/public/projects"),
@@ -196,7 +212,13 @@ test("Pages Functions use the migrated schema and preserve CMS API behavior loca
         assert.equal(projectResponse.status, 200);
         assert.equal(projects.projects[0].slug, "verified-project");
         assert.equal(projects.cloudinaryCloudName, "rajtest");
-        assert.deepEqual(projects.projects[0].gallery, []);
+        assert.equal(projects.projects[0].card_image, "/images/heritage/1.png");
+        assert.deepEqual(projects.projects[0].gallery, [
+            "/images/heritage/1.png",
+            "/uploads/legacy-image.webp"
+        ]);
+        assert.equal(projects.projects[0].layout_image, "/images/heritage/map.png");
+        assert.equal(projects.projects[0].map_image, "/images/heritage/map.png");
         assert.equal(projects.projects[0].page_path, "/projects/verified-project");
 
         const blogMissing = await pagesApi.onRequest({
@@ -518,8 +540,26 @@ test("Pages Functions use the migrated schema and preserve CMS API behavior loca
         }
     });
 
-    await t.test("imported blog drafts load in CMS and become public only after publishing", async () => {
-        database.exec(buildBlogDraftImportSql());
+    await t.test("synthetic CMS-created blog draft stays private until published", async () => {
+        const draft = blogPayload({
+            slug: "synthetic-draft-lifecycle",
+            title: "Synthetic CMS draft lifecycle",
+            excerpt: "Test-only fixture for draft publication visibility.",
+            content: "This synthetic test fixture verifies draft privacy and publishing.",
+            category: "Testing",
+            featuredImage: "/images/heritage/1.png",
+            publishedAt: "2026-12-02"
+        });
+        const createResponse = await pagesApi.onRequest({
+            request: request("/api/cms/admin/blog", {
+                method: "POST",
+                headers: authHeaders,
+                body: draft
+            }),
+            env: { DB: db }
+        });
+        assert.equal(createResponse.status, 201);
+        assert.equal((await createResponse.json()).post.status, "draft");
 
         const adminResponse = await pagesApi.onRequest({
             request: request("/api/cms/admin/blog", { headers: authHeaders }),
@@ -528,41 +568,32 @@ test("Pages Functions use the migrated schema and preserve CMS API behavior loca
         assert.equal(adminResponse.status, 200);
         const adminPosts = (await adminResponse.json()).posts;
         assert.deepEqual(
-            adminPosts.filter(post => blogDrafts.some(draft => draft.slug === post.slug))
+            adminPosts.filter(post => post.slug === draft.slug)
                 .map(post => [post.slug, post.status])
                 .sort((left, right) => left[0].localeCompare(right[0])),
-            blogDrafts.map(post => [post.slug, "draft"])
-                .sort((left, right) => left[0].localeCompare(right[0]))
+            [[draft.slug, "draft"]]
         );
 
         const publicBeforePublish = await pagesApi.onRequest({
             request: request("/api/cms/public/blog"),
             env: { DB: db }
         });
+        assert.equal(publicBeforePublish.status, 200);
         assert.deepEqual(
             (await publicBeforePublish.json()).posts.map(post => post.slug),
             ["verified-blog-post"]
         );
 
-        const draft = blogDrafts[0];
         const publish = await pagesApi.onRequest({
             request: request(`/api/cms/admin/blog/${encodeURIComponent(draft.slug)}`, {
                 method: "PUT",
                 headers: authHeaders,
-                body: {
-                    slug: draft.slug,
-                    title: draft.title,
-                    excerpt: draft.excerpt,
-                    content: draft.content,
-                    category: draft.category,
-                    featuredImage: draft.featuredImage,
-                    publishedAt: draft.publishedAt,
-                    status: "published"
-                }
+                body: { ...draft, status: "published" }
             }),
             env: { DB: db }
         });
         assert.equal(publish.status, 200);
+        assert.equal((await publish.json()).post.status, "published");
 
         const publicAfterPublish = await pagesApi.onRequest({
             request: request("/api/cms/public/blog"),
@@ -592,6 +623,16 @@ test("Pages Functions use the migrated schema and preserve CMS API behavior loca
         });
         assert.equal(create.status, 201);
         assert.equal((await create.json()).post.status, "draft");
+
+        const publicBeforePublish = await pagesApi.onRequest({
+            request: request("/api/cms/public/blog"),
+            env: { DB: db }
+        });
+        assert.equal(publicBeforePublish.status, 200);
+        assert.equal(
+            (await publicBeforePublish.json()).posts.some(post => post.slug === "local-d1-article"),
+            false
+        );
 
         const invalidImage = await pagesApi.onRequest({
             request: request("/api/cms/admin/blog", {
@@ -684,6 +725,16 @@ test("Pages Functions use the migrated schema and preserve CMS API behavior loca
         });
         assert.equal(publicPost.status, 200);
         assert.equal((await publicPost.json()).post.slug, "local-d1-article");
+
+        const publicAfterPublish = await pagesApi.onRequest({
+            request: request("/api/cms/public/blog"),
+            env: { DB: db }
+        });
+        assert.equal(publicAfterPublish.status, 200);
+        assert.equal(
+            (await publicAfterPublish.json()).posts.some(post => post.slug === "local-d1-article"),
+            true
+        );
 
         const missing = await pagesApi.onRequest({
             request: request("/api/cms/admin/blog/not-found", {

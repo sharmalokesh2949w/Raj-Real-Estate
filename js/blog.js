@@ -77,17 +77,27 @@ async function loadBlogListing() {
     const list = document.getElementById("blogPostList");
     try {
         const response = await fetch("/api/cms/public/blog");
-        if (!response.ok) throw new Error("Articles could not be loaded. Please try again later.");
+        if (!response.ok) {
+            throw new Error(`Public blog API returned HTTP ${response.status}.`);
+        }
         const result = await response.json();
+        if (!Array.isArray(result?.posts)) {
+            throw new Error("Public blog API returned an invalid posts response.");
+        }
         blogCloudinaryCloudName = result.cloudinaryCloudName || "";
         const { posts } = result;
-        if (!Array.isArray(posts) || posts.length === 0) {
+        if (posts.length === 0) {
             list.replaceChildren(blogElement("p", "col-12 text-muted", "No articles have been published yet."));
             return;
         }
         list.replaceChildren(...posts.map(post => createBlogCard(post, blogCloudinaryCloudName)));
     } catch (error) {
-        list.replaceChildren(blogElement("p", "col-12 text-danger", error.message));
+        console.error("Public blog listing could not be loaded:", error);
+        list.replaceChildren(blogElement(
+            "p",
+            "col-12 text-danger",
+            "Articles could not be loaded. Please try again later."
+        ));
     }
 }
 
@@ -119,15 +129,28 @@ async function loadBlogArticle() {
     }
     try {
         const response = await fetch(`/api/cms/public/blog/${encodeURIComponent(slug)}`);
-        if (!response.ok) throw new Error("This article could not be found.");
+        if (response.status === 404) throw new Error("This article could not be found.");
+        if (!response.ok) {
+            throw new Error(`Public blog API returned HTTP ${response.status}.`);
+        }
         const result = await response.json();
+        if (!result?.post || typeof result.post.content !== "string") {
+            throw new Error("Public blog API returned an invalid article response.");
+        }
         blogCloudinaryCloudName = result.cloudinaryCloudName || "";
         const { post } = result;
         article.replaceWith(createArticle(post, blogCloudinaryCloudName));
         document.title = `${post.title} | Raj Real Estate`;
         document.querySelector('meta[name="description"]').content = post.excerpt.slice(0, 320);
     } catch (error) {
-        article.replaceChildren(blogElement("p", "text-danger", error.message));
+        console.error("Public blog article could not be loaded:", error);
+        article.replaceChildren(blogElement(
+            "p",
+            "text-danger",
+            error.message === "This article could not be found."
+                ? error.message
+                : "This article could not be loaded. Please try again later."
+        ));
     }
 }
 

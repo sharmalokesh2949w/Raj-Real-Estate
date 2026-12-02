@@ -17,6 +17,11 @@ name = "raj-real-estate-preview-placeholder"
 
 [env.preview.vars]
 APP_ENV = "preview"
+GITHUB_ENVIRONMENT = "preview"
+GITHUB_BRANCH = "combined-integration"
+GITHUB_OWNER = "sharmalokesh2949w"
+GITHUB_REPO = "Raj-Real-Estate"
+GITHUB_UPLOAD_DIR = "uploads"
 
 [[env.preview.d1_databases]]
 binding = "DB"

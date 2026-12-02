@@ -61,8 +61,7 @@ test("supplemental source facts retain exact source without resolving conflicts"
     const mappedImages = supplementalImageAssets(root);
     assert.ok(mappedImages.length > 0);
     assert.ok(mappedImages.every(image => image.source_file === "Propertys/index.html"));
-    assert.ok(mappedImages.some(image => image.exists));
-    assert.ok(mappedImages.some(image => !image.exists));
+    assert.ok(mappedImages.every(image => image.exists));
 });
 
 test("dry-run comparison fills only empty values and flags source conflicts", () => {

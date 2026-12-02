@@ -428,6 +428,15 @@ function seedInitialContent(rootDirectory = process.cwd()) {
     if (!fs.existsSync(listingPath)) return;
     const cards = parseProjectCards(fs.readFileSync(listingPath, "utf8"));
     const featuredSource = fs.readFileSync(path.join(rootDirectory, "index.html"), "utf8");
+    const featuredStart = featuredSource.indexOf("<!-- Featured Projects Grid");
+    const featuredEnd = featuredSource.indexOf("</section>", featuredStart);
+    const featuredSection = featuredStart >= 0 && featuredEnd >= 0
+        ? featuredSource.slice(featuredStart, featuredEnd)
+        : "";
+    const featuredSlugs = new Set(
+        [...featuredSection.matchAll(/href=["']\/projects\/([a-z0-9-]+)(?:\.html)?(?:[?#][^"']*)?["']/gi)]
+            .map(match => match[1])
+    );
     const insertProject = db.prepare(`
         INSERT OR IGNORE INTO cms_projects
             (slug, name, category, location_label, banner_label, location, summary, description,
@@ -439,7 +448,7 @@ function seedInitialContent(rootDirectory = process.cwd()) {
 
     for (const card of cards) {
         const detail = parseProjectDetail(card, rootDirectory);
-        const featured = new RegExp(`(?:/|\\b)${card.slug}\\.html`, "i").test(featuredSource);
+        const featured = featuredSlugs.has(card.slug);
         insertProject.run(
             card.slug,
             card.name,
