@@ -104,8 +104,11 @@ test("Preview and Production use their separate verified D1 databases", () => {
     assert.equal(config.env.production.d1_databases[0].database_name, "raj-real-estate-production");
     assert.equal(config.env.production.d1_databases[0].database_id, "3d397e97-2db9-4d46-a2b6-77084ead2cec");
     assert.equal(config.vars.GITHUB_BRANCH, undefined);
+    assert.equal(config.env.preview.vars.GITHUB_OWNER, "sharmalokesh2949w");
+    assert.equal(config.env.preview.vars.GITHUB_REPO, "Raj-Real-Estate");
     assert.equal(config.env.preview.vars.GITHUB_ENVIRONMENT, "preview");
-    assert.equal(config.env.preview.vars.GITHUB_BRANCH, "combined-integration");
+    assert.equal(config.env.preview.vars.GITHUB_BRANCH, "cms-production-fix-2026-12-02");
+    assert.equal(config.env.preview.vars.GITHUB_UPLOAD_DIR, "uploads");
     assert.equal(config.env.production.vars.GITHUB_ENVIRONMENT, "production");
     assert.equal(config.env.production.vars.GITHUB_BRANCH, "main");
     assert.notEqual(

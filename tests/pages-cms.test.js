@@ -231,6 +231,20 @@ async function login(cms, env, password = adminPassword) {
     };
 }
 
+function imageUploadRequest(cookie, {
+    filename = "synthetic.png",
+    bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]),
+    type = "image/png"
+} = {}) {
+    const form = new FormData();
+    form.append("image", new Blob([bytes], { type }), filename);
+    return new Request(new URL("/api/cms/admin/uploads", origin), {
+        method: "POST",
+        headers: { Origin: origin, Cookie: cookie },
+        body: form
+    });
+}
+
 test("health distinguishes missing binding, incomplete schema, ready schema, and unavailable D1", async () => {
     const health = loadHealthHandler();
     const missingBinding = await health({ env: {} });
@@ -582,4 +596,159 @@ test("GitHub image uploads keep credentials server-side and use the configured P
     const payload = JSON.parse(calls[0].init.body);
     assert.equal(payload.branch, "main");
     assert.equal(payload.sha, undefined);
+});
+
+test("Preview image uploads use the feature branch and return a valid CMS image path", async () => {
+    const calls = [];
+    const githubFetch = async (input, init) => {
+        calls.push({ url: new URL(input), init });
+        return new Response(JSON.stringify({ content: { path: "uploads/test.png" } }), {
+            status: 201,
+            headers: { "Content-Type": "application/json" }
+        });
+    };
+    const { cms } = loadCms(githubFetch);
+    const ready = createD1();
+    addAdmin(ready.database);
+    const env = {
+        DB: ready.binding,
+        GITHUB_TOKEN: "synthetic-preview-token",
+        GITHUB_OWNER: "sharmalokesh2949w",
+        GITHUB_REPO: "Raj-Real-Estate",
+        GITHUB_BRANCH: "cms-production-fix-2026-12-02",
+        GITHUB_ENVIRONMENT: "preview",
+        GITHUB_UPLOAD_DIR: "uploads"
+    };
+    const signedIn = await login(cms, env);
+    const upload = await cms.handleCmsRequest(imageUploadRequest(signedIn.cookie), env);
+
+    assert.equal(upload.status, 201);
+    const result = await upload.json();
+    assert.match(result.image.url, /^\/uploads\/[A-Za-z0-9_-]+\.png$/);
+    assert.equal(calls.length, 1);
+    assert.equal(
+        calls[0].url.pathname.startsWith(
+            "/repos/sharmalokesh2949w/Raj-Real-Estate/contents/uploads/"
+        ),
+        true
+    );
+    assert.equal(calls[0].init.method, "PUT");
+    assert.equal(
+        calls[0].init.headers.Authorization,
+        "Bearer synthetic-preview-token"
+    );
+    assert.equal(JSON.parse(calls[0].init.body).branch, "cms-production-fix-2026-12-02");
+
+    const savedPost = await cms.handleCmsRequest(jsonRequest("/api/cms/admin/blog", {
+        method: "POST",
+        cookie: signedIn.cookie,
+        body: blogPayload({
+            slug: "uploaded-image-post",
+            featuredImage: result.image.url
+        })
+    }), env);
+    assert.equal(savedPost.status, 201);
+    assert.equal((await savedPost.json()).post.featured_image, result.image.url);
+
+    const invalidFeaturedImage = await cms.handleCmsRequest(jsonRequest("/api/cms/admin/blog", {
+        method: "POST",
+        cookie: signedIn.cookie,
+        body: blogPayload({
+            slug: "invalid-image-path-post",
+            featuredImage: "https://example.invalid/image.png"
+        })
+    }), env);
+    assert.equal(invalidFeaturedImage.status, 400);
+    assert.equal(
+        (await invalidFeaturedImage.json()).error,
+        "Featured image must be a site image or CMS upload path."
+    );
+});
+
+test("GitHub image uploads fail closed when configuration or the Preview branch is invalid", async () => {
+    const calls = [];
+    const { cms } = loadCms(async (...args) => {
+        calls.push(args);
+        throw new Error("Unexpected GitHub request.");
+    });
+    const ready = createD1();
+    addAdmin(ready.database);
+    const validEnv = {
+        DB: ready.binding,
+        GITHUB_TOKEN: "synthetic-preview-token",
+        GITHUB_OWNER: "sharmalokesh2949w",
+        GITHUB_REPO: "Raj-Real-Estate",
+        GITHUB_BRANCH: "cms-production-fix-2026-12-02",
+        GITHUB_ENVIRONMENT: "preview",
+        GITHUB_UPLOAD_DIR: "uploads"
+    };
+    const signedIn = await login(cms, validEnv);
+    const missingConfiguration = { DB: ready.binding };
+    const missingToken = { ...validEnv };
+    delete missingToken.GITHUB_TOKEN;
+    const productionBranchInPreview = { ...validEnv, GITHUB_BRANCH: "main" };
+
+    for (const env of [missingConfiguration, missingToken, productionBranchInPreview]) {
+        const response = await cms.handleCmsRequest(
+            imageUploadRequest(signedIn.cookie),
+            env
+        );
+        assert.equal(response.status, 503);
+        assert.equal(
+            (await response.json()).error,
+            "GitHub image storage is not configured."
+        );
+    }
+    assert.equal(calls.length, 0);
+});
+
+test("GitHub upload rejects unsupported or mismatched extensions and reports API failures", async () => {
+    let calls = 0;
+    const { cms } = loadCms(async () => {
+        calls += 1;
+        return new Response(JSON.stringify({ message: "Synthetic permission failure" }), {
+            status: 403,
+            headers: { "Content-Type": "application/json" }
+        });
+    });
+    const ready = createD1();
+    addAdmin(ready.database);
+    const env = {
+        DB: ready.binding,
+        GITHUB_TOKEN: "synthetic-preview-token",
+        GITHUB_OWNER: "sharmalokesh2949w",
+        GITHUB_REPO: "Raj-Real-Estate",
+        GITHUB_BRANCH: "cms-production-fix-2026-12-02",
+        GITHUB_ENVIRONMENT: "preview",
+        GITHUB_UPLOAD_DIR: "uploads"
+    };
+    const signedIn = await login(cms, env);
+
+    const unsupportedImage = await cms.handleCmsRequest(imageUploadRequest(signedIn.cookie, {
+        filename: "vector.svg",
+        bytes: new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'></svg>"),
+        type: "image/svg+xml"
+    }), env);
+    assert.equal(unsupportedImage.status, 400);
+    assert.match((await unsupportedImage.json()).error, /valid PNG, JPEG, GIF, or WebP/);
+
+    const mismatchedExtension = await cms.handleCmsRequest(imageUploadRequest(signedIn.cookie, {
+        filename: "synthetic.svg"
+    }), env);
+    assert.equal(mismatchedExtension.status, 400);
+    assert.match((await mismatchedExtension.json()).error, /extension must match/);
+    assert.equal(calls, 0);
+
+    const failedUpload = await cms.handleCmsRequest(
+        imageUploadRequest(signedIn.cookie),
+        env
+    );
+    assert.equal(failedUpload.status, 502);
+    const failure = await failedUpload.json();
+    assert.equal(
+        failure.error,
+        "GitHub rejected the upload credentials or repository permissions."
+    );
+    assert.doesNotMatch(JSON.stringify(failure), /synthetic-preview-token/);
+    assert.equal(calls, 1);
 });

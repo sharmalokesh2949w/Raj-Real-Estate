@@ -710,6 +710,17 @@ async function uploadImage(request, env) {
     if (!imageType) {
         return json({ error: "Upload a valid PNG, JPEG, GIF, or WebP image." }, 400);
     }
+    const fileExtension = typeof file.name === "string"
+        ? file.name.split(".").pop()?.toLowerCase()
+        : "";
+    const acceptedExtensions = imageType.extension === "jpg"
+        ? ["jpg", "jpeg"]
+        : [imageType.extension];
+    if (!acceptedExtensions.includes(fileExtension)) {
+        return json({
+            error: "The image filename extension must match its PNG, JPEG, GIF, or WebP content."
+        }, 400);
+    }
 
     const requestedPath = form.get("replacePath");
     let filename;

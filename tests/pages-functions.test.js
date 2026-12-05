@@ -235,8 +235,8 @@ test("image configuration fails closed unless environment and branch match", () 
     assert.equal(githubConfiguration({
         ...baseConfig,
         GITHUB_ENVIRONMENT: "preview",
-        GITHUB_BRANCH: "combined-integration"
-    }).branch, "combined-integration");
+        GITHUB_BRANCH: "cms-production-fix-2026-12-02"
+    }).branch, "cms-production-fix-2026-12-02");
     assert.equal(githubConfiguration({
         ...baseConfig,
         GITHUB_ENVIRONMENT: "production"
@@ -244,7 +244,7 @@ test("image configuration fails closed unless environment and branch match", () 
     assert.equal(githubConfiguration({
         ...baseConfig,
         GITHUB_ENVIRONMENT: "production",
-        GITHUB_BRANCH: "combined-integration"
+        GITHUB_BRANCH: "cms-production-fix-2026-12-02"
     }), null);
     assert.equal(githubConfiguration({
         ...baseConfig,
