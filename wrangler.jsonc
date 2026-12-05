@@ -1,0 +1,55 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "raj-real-estate",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2025-03-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "raj-real-estate-preview",
+      "database_id": "95ff6066-79bf-4a7b-bbbb-2b67a13948ee",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "GITHUB_OWNER": "sharmalokesh2949w",
+    "GITHUB_REPO": "Raj-Real-Estate",
+    "GITHUB_UPLOAD_DIR": "uploads"
+  },
+  "env": {
+    "preview": {
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "raj-real-estate-preview",
+          "database_id": "95ff6066-79bf-4a7b-bbbb-2b67a13948ee",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "vars": {
+        "GITHUB_OWNER": "sharmalokesh2949w",
+        "GITHUB_REPO": "Raj-Real-Estate",
+        "GITHUB_ENVIRONMENT": "preview",
+        "GITHUB_BRANCH": "cms-production-fix-2026-12-02",
+        "GITHUB_UPLOAD_DIR": "uploads"
+      }
+    },
+    "production": {
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "raj-real-estate-production",
+          "database_id": "3d397e97-2db9-4d46-a2b6-77084ead2cec",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "vars": {
+        "GITHUB_OWNER": "sharmalokesh2949w",
+        "GITHUB_REPO": "Raj-Real-Estate",
+        "GITHUB_ENVIRONMENT": "production",
+        "GITHUB_BRANCH": "main",
+        "GITHUB_UPLOAD_DIR": "uploads"
+      }
+    }
+  }
+}

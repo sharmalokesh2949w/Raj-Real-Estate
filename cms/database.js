@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
+const { parseProjectStaticImages } = require("./project-static-images");
 
 const projectDirectory = path.resolve(__dirname, "..");
 const dataDirectory = path.resolve(
@@ -121,6 +122,24 @@ db.exec(`
     );
     CREATE INDEX IF NOT EXISTS inquiries_submitted_at
         ON inquiries(submitted_at DESC);
+
+    CREATE TABLE IF NOT EXISTS career_applications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        email TEXT NOT NULL,
+        address TEXT NOT NULL,
+        qualification TEXT NOT NULL,
+        experience TEXT NOT NULL,
+        applied_position TEXT NOT NULL,
+        resume_url TEXT NOT NULL DEFAULT '',
+        cover_letter TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'new'
+            CHECK (status IN ('new', 'contacted', 'closed')),
+        submitted_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS career_applications_submitted_at
+        ON career_applications(submitted_at DESC);
 `);
 
 if (!db.prepare("PRAGMA table_info(cms_pages)").all().some(column => column.name === "content_json")) {
@@ -219,7 +238,9 @@ function parseProjectCards(source) {
 }
 
 function parseProjectDetail(project, rootDirectory) {
-    const filePath = path.join(rootDirectory, project.page_path.replace(/^\//, ""));
+    const relativePath = project.page_path.replace(/^\//, "");
+    const requestedPath = path.join(rootDirectory, relativePath);
+    const filePath = path.extname(requestedPath) ? requestedPath : `${requestedPath}.html`;
     if (!fs.existsSync(filePath)) return {};
 
     const source = fs.readFileSync(filePath, "utf8");
@@ -233,14 +254,8 @@ function parseProjectDetail(project, rootDirectory) {
         source.match(/<div\b[^>]*id=(["'])villa\1[^>]*>[\s\S]*?<p\b[^>]*>([\s\S]*?)<\/p>/i)?.[2] ||
         ""
     );
-    const imagePaths = [...source.matchAll(/<img\b[^>]*src=(["'])(.*?)\1[^>]*>/gi)]
-        .map(match => match[2])
-        .filter(image => image.includes("../images/") && !/\/map\./i.test(image))
-        .map(image => image.replace(/^\.\.\//, "/"));
-    const layoutImage = [...source.matchAll(/<img\b[^>]*>/gi)]
-        .map(match => match[0])
-        .find(tag => /alt=(["'])Layout Map\1/i.test(tag));
-    const mapImage = layoutImage ? attribute(layoutImage, "src").replace(/^\.\.\//, "/") : "";
+    const { galleryImages: imagePaths, layoutImage: mapImage } =
+        parseProjectStaticImages(source, project.slug);
     const amenities = [...source.matchAll(/<div\b[^>]*class=(["'])[^"']*\bamenity-card\b[^"']*\1[^>]*>([\s\S]*?)<\/div>/gi)]
         .map(match => {
             const iconTag = match[2].match(/<i\b[^>]*>/i)?.[0] || "";
@@ -373,24 +388,28 @@ function seedInitialContent(rootDirectory = process.cwd()) {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?)
     `);
     
-const updateMissingProjectImage = db.prepare(`
+const updateMissingProjectImages = db.prepare(`
     UPDATE cms_projects
-    SET card_image = ?, updated_at = ?
+    SET layout_image = CASE WHEN TRIM(layout_image) = '' THEN ? ELSE layout_image END,
+        map_image = CASE WHEN TRIM(map_image) = '' THEN ? ELSE map_image END,
+        updated_at = ?
+    WHERE slug = ? AND (
+        (TRIM(layout_image) = '' AND ? <> '') OR
+        (TRIM(map_image) = '' AND ? <> '')
+    )
+`);
+const updateMissingProjectCardImage = db.prepare(`
+    UPDATE cms_projects SET card_image = ?, updated_at = ?
     WHERE slug = ? AND TRIM(card_image) = ''
 `);
 
-
     for (const card of cards) {
         const detail = parseProjectDetail(card, rootDirectory);
-        const featured = new RegExp(`(?:/|\\b)${card.slug}\\.html`, "i").test(featuredSource);
+        const featured = new RegExp(
+            `href=(["'])/projects/${card.slug}(?:\\.html)?\\1`,
+            "i"
+        ).test(featuredSource);
         insertProject.run(
-            if (card.card_image) {
-    updateMissingProjectImage.run(
-        card.card_image,
-        now,
-        card.slug
-    );
-}
             card.slug,
             card.name,
             card.category,
@@ -411,6 +430,17 @@ const updateMissingProjectImage = db.prepare(`
             featured ? 1 : 0,
             card.sort_order,
             now
+        );
+        if (card.card_image) {
+            updateMissingProjectCardImage.run(card.card_image, now, card.slug);
+        }
+        updateMissingProjectImages.run(
+            detail.layout_image || "",
+            detail.map_image || "",
+            now,
+            card.slug,
+            detail.layout_image || "",
+            detail.map_image || ""
         );
     }
 

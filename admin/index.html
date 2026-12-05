@@ -35,6 +35,7 @@
             <nav class="nav flex-column" aria-label="CMS navigation">
                 <button class="nav-link active" type="button" data-view="dashboard"><i class="bi bi-grid-1x2"></i> Dashboard</button>
                 <button class="nav-link" type="button" data-view="inquiries"><i class="bi bi-inbox"></i> Enquiries</button>
+                <button class="nav-link" type="button" data-view="careers"><i class="bi bi-person-workspace"></i> Careers</button>
                 <button class="nav-link" type="button" data-view="projects"><i class="bi bi-buildings"></i> Projects</button>
                 <button class="nav-link" type="button" data-view="blog"><i class="bi bi-journal-text"></i> Blog</button>
                 <button class="nav-link" type="button" data-view="pages"><i class="bi bi-file-earmark-text"></i> Page SEO</button>
@@ -72,6 +73,7 @@
                     <div class="module-links">
                         <button class="module-link" type="button" data-view="projects"><i class="bi bi-buildings"></i><span><strong>Projects</strong><small>Listings, detail pages, galleries and amenities</small></span><i class="bi bi-arrow-right"></i></button>
                         <button class="module-link" type="button" data-view="inquiries"><i class="bi bi-inbox"></i><span><strong>Enquiries</strong><small>Customer submissions saved by the website</small></span><i class="bi bi-arrow-right"></i></button>
+                        <button class="module-link" type="button" data-view="careers"><i class="bi bi-person-workspace"></i><span><strong>Career applications</strong><small>Applicant details saved by the website</small></span><i class="bi bi-arrow-right"></i></button>
                         <button class="module-link" type="button" data-view="blog"><i class="bi bi-journal-text"></i><span><strong>Blog</strong><small>Articles, featured images, and publishing status</small></span><i class="bi bi-arrow-right"></i></button>
                         <button class="module-link" type="button" data-view="pages"><i class="bi bi-file-earmark-text"></i><span><strong>Page SEO</strong><small>Titles, descriptions and page publishing state</small></span><i class="bi bi-arrow-right"></i></button>
                         <button class="module-link" type="button" data-view="settings"><i class="bi bi-telephone"></i><span><strong>Contact settings</strong><small>Shared office address and contact information</small></span><i class="bi bi-arrow-right"></i></button>
@@ -103,6 +105,34 @@
                     <div class="table-footer">
                         <span id="inquiryPaginationLabel" class="text-secondary">Enquiry count not loaded.</span>
                         <div class="d-flex gap-2"><button id="inquiriesPrevious" class="btn btn-sm btn-outline-secondary" type="button">Previous</button><button id="inquiriesNext" class="btn btn-sm btn-outline-secondary" type="button">Next</button></div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="view-careers" class="view-section d-none">
+                <div class="page-intro">
+                    <div><p class="eyebrow">APPLICANT MESSAGES</p><h2 class="h3">Career applications</h2><p class="text-secondary mb-0">Applications submitted through the website and saved in the CMS database.</p></div>
+                </div>
+                <div class="panel">
+                    <div class="toolbar">
+                        <label class="search-control"><i class="bi bi-search"></i><input id="careerSearch" type="search" class="form-control" placeholder="Search name, phone, email or position" aria-label="Search career applications"></label>
+                        <label class="visually-hidden" for="careerStatusFilter">Filter by application status</label>
+                        <select id="careerStatusFilter" class="form-select status-select">
+                            <option value="all">All statuses</option>
+                            <option value="new">New</option>
+                            <option value="contacted">Contacted</option>
+                            <option value="closed">Closed</option>
+                        </select>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table align-middle mb-0">
+                            <thead><tr><th>Applicant</th><th>Application</th><th>Received</th><th>Status</th></tr></thead>
+                            <tbody id="careerRows"><tr><td colspan="4" class="empty-state">Applications have not been loaded yet.</td></tr></tbody>
+                        </table>
+                    </div>
+                    <div class="table-footer">
+                        <span id="careerPaginationLabel" class="text-secondary">Application count not loaded.</span>
+                        <div class="d-flex gap-2"><button id="careersPrevious" class="btn btn-sm btn-outline-secondary" type="button">Previous</button><button id="careersNext" class="btn btn-sm btn-outline-secondary" type="button">Next</button></div>
                     </div>
                 </div>
             </section>
@@ -159,8 +189,10 @@
                         <div class="col-md-6"><label class="form-label" for="blogPublishedAt">Publication date</label><input id="blogPublishedAt" type="date" class="form-control" required></div>
                         <div class="col-12"><label class="form-label" for="blogExcerpt">Short excerpt</label><textarea id="blogExcerpt" class="form-control" rows="2" maxlength="600" required></textarea></div>
                         <div class="col-12"><label class="form-label" for="blogContent">Article content</label><textarea id="blogContent" class="form-control" rows="10" maxlength="30000" required></textarea><div class="form-text">Plain text only. Separate paragraphs with a blank line; HTML is displayed as text.</div></div>
-                        <div class="col-md-8"><label class="form-label" for="blogFeaturedImage">Featured image path</label><input id="blogFeaturedImage" class="form-control" maxlength="500" placeholder="/images/example.png" required><div class="form-text">Use an existing /images/... path, a /uploads/... path, or upload an image below.</div></div>
+                        <div class="col-md-8"><label class="form-label" for="blogFeaturedImage">Featured image path</label><input id="blogFeaturedImage" class="form-control" maxlength="500" placeholder="/images/example.png" required><div class="form-text">Use an existing /images/... path or a GitHub-backed /uploads/... path.</div></div>
                         <div class="col-md-4"><label class="form-label" for="blogUpload">Upload featured image</label><div class="d-flex gap-2"><input id="blogUpload" type="file" class="form-control" accept="image/png,image/jpeg,image/webp,image/gif"><button id="uploadBlogImageButton" class="btn btn-outline-secondary" type="button">Upload</button></div></div>
+                        <div class="col-md-6"><label class="form-label" for="blogReplaceImagePath">Replace existing upload (optional)</label><input id="blogReplaceImagePath" class="form-control" placeholder="/uploads/existing-image.png"><div class="form-text">Replacement keeps the same URL and updates the GitHub file.</div></div>
+                        <div class="col-md-6"><label class="form-label" for="blogDeleteImagePath">Delete unused upload</label><div class="d-flex gap-2"><input id="blogDeleteImagePath" class="form-control" placeholder="/uploads/unused-image.png"><button id="deleteBlogImageButton" class="btn btn-outline-danger" type="button">Delete</button></div><div class="form-text">Referenced images cannot be deleted.</div></div>
                         <div class="col-md-4"><label class="form-label" for="blogStatus">Publishing status</label><select id="blogStatus" class="form-select"><option value="draft">Unpublished</option><option value="published">Published</option></select></div>
                     </div>
                     <div class="form-actions">
@@ -250,6 +282,10 @@
                                 <label class="form-label" for="projectUpload">Upload a gallery or listing image (PNG, JPEG, GIF, WebP; up to 5 MB)</label>
                                 <div class="d-flex flex-wrap gap-2"><input id="projectUpload" type="file" class="form-control" accept="image/png,image/jpeg,image/gif,image/webp"><button id="uploadImageButton" class="btn btn-outline-secondary" type="button">Upload image</button></div>
                                 <div class="form-check mt-2"><input id="addUploadToGallery" class="form-check-input" type="checkbox" checked><label class="form-check-label" for="addUploadToGallery">Add uploaded image to gallery</label></div>
+                                <div class="row g-3 mt-1">
+                                    <div class="col-md-6"><label class="form-label" for="projectReplaceImagePath">Replace existing upload (optional)</label><input id="projectReplaceImagePath" class="form-control" placeholder="/uploads/existing-image.png"><div class="form-text">Replacement keeps the same URL and updates the GitHub file.</div></div>
+                                    <div class="col-md-6"><label class="form-label" for="projectDeleteImagePath">Delete unused upload</label><div class="d-flex gap-2"><input id="projectDeleteImagePath" class="form-control" placeholder="/uploads/unused-image.png"><button id="deleteProjectImageButton" class="btn btn-outline-danger" type="button">Delete</button></div><div class="form-text">Referenced images cannot be deleted.</div></div>
+                                </div>
                             </div>
                         </div>
                     </div>
