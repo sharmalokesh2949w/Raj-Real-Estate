@@ -3,8 +3,19 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Real Estate Article | Raj Real Estate</title>
-    <meta name="description" content="Read practical guidance on real estate, property buying, and home ownership from Raj Real Estate.">
+    <title id="blogMetaTitle">Real Estate Article | Raj Real Estate</title>
+    <meta id="blogMetaDescription" name="description" content="Read practical guidance on real estate, property buying, and home ownership from Raj Real Estate.">
+    <link id="blogMetaCanonical" rel="canonical" href="https://rajrealestate.co/blog">
+    <meta id="blogMetaOgTitle" property="og:title" content="Real Estate Article | Raj Real Estate">
+    <meta id="blogMetaOgDescription" property="og:description" content="Read practical guidance on real estate, property buying, and home ownership from Raj Real Estate.">
+    <meta property="og:type" content="article">
+    <meta id="blogMetaOgUrl" property="og:url" content="https://rajrealestate.co/blog">
+    <meta id="blogMetaOgImage" property="og:image" content="https://rajrealestate.co/images/logo.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta id="blogMetaTwitterTitle" name="twitter:title" content="Real Estate Article | Raj Real Estate">
+    <meta id="blogMetaTwitterDescription" name="twitter:description" content="Read practical guidance on real estate, property buying, and home ownership from Raj Real Estate.">
+    <meta id="blogMetaTwitterImage" name="twitter:image" content="https://rajrealestate.co/images/logo.png">
+    <script id="blogArticleStructuredData" type="application/ld+json">{"@context":"https://schema.org","@type":"Article"}</script>
     <link rel="icon" type="image/png" href="/images/logo.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -35,11 +46,10 @@
         </div>
     </nav>
 
-    <main class="blog-article container">
-        <a class="blog-back-link" href="/blog"><i class="bi bi-arrow-left me-2"></i>All articles</a>
-        <article id="blogArticle" class="blog-article-content" aria-live="polite">
-            <p class="text-muted">Loading article...</p>
-        </article>
+    <main class="blog-article">
+        <div id="blogArticle" class="blog-article-shell" data-blog-rendered="false" aria-live="polite">
+            <!--BLOG_ARTICLE_CONTENT_START--><p class="text-muted">Loading article...</p><!--BLOG_ARTICLE_CONTENT_END-->
+        </div>
     </main>
 
     <footer class="luxury-footer text-light">

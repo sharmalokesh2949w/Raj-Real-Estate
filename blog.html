@@ -3,8 +3,19 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Real Estate Insights | Raj Real Estate</title>
-    <meta name="description" content="Practical real estate investment and home-buying insights from Raj Real Estate.">
+    <title id="blogMetaTitle">Real Estate Insights | Raj Real Estate</title>
+    <meta id="blogMetaDescription" name="description" content="Practical real estate investment and home-buying insights from Raj Real Estate.">
+    <link id="blogMetaCanonical" rel="canonical" href="https://rajrealestate.co/blog">
+    <meta id="blogMetaOgTitle" property="og:title" content="Real Estate Insights | Raj Real Estate">
+    <meta id="blogMetaOgDescription" property="og:description" content="Practical real estate investment and home-buying insights from Raj Real Estate.">
+    <meta property="og:type" content="website">
+    <meta id="blogMetaOgUrl" property="og:url" content="https://rajrealestate.co/blog">
+    <meta id="blogMetaOgImage" property="og:image" content="https://rajrealestate.co/images/logo.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta id="blogMetaTwitterTitle" name="twitter:title" content="Real Estate Insights | Raj Real Estate">
+    <meta id="blogMetaTwitterDescription" name="twitter:description" content="Practical real estate investment and home-buying insights from Raj Real Estate.">
+    <meta id="blogMetaTwitterImage" name="twitter:image" content="https://rajrealestate.co/images/logo.png">
+    <script id="blogListingStructuredData" type="application/ld+json">{"@context":"https://schema.org","@type":"Blog","name":"Real Estate Insights | Raj Real Estate","url":"https://rajrealestate.co/blog"}</script>
     <link rel="icon" type="image/png" href="/images/logo.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -42,14 +53,39 @@
         </div>
     </header>
 
-    <main class="container blog-listing py-5">
-        <div class="blog-section-heading mb-4">
-            <p class="text-gold text-uppercase fw-bold mb-2">From our journal</p>
-            <h2 class="h2 mb-0">Guidance for your next move</h2>
-        </div>
-        <div id="blogPostList" class="row g-4" aria-live="polite">
-            <p class="col-12 text-muted">Loading articles...</p>
-        </div>
+    <main class="container blog-listing">
+        <section id="blogFeaturedPost" class="blog-featured-section" aria-label="Featured article">
+            <!--BLOG_FEATURED_CONTENT_START--><p class="blog-empty">Loading featured article...</p><!--BLOG_FEATURED_CONTENT_END-->
+        </section>
+        <section class="blog-library" aria-labelledby="blogLibraryHeading">
+            <div class="blog-library-heading">
+                <div>
+                    <p class="blog-eyebrow">THE JOURNAL</p>
+                    <h2 id="blogLibraryHeading">Explore property insights</h2>
+                    <p>Practical ideas for buying, investing, and making your next move.</p>
+                </div>
+                <label class="blog-search">
+                    <span class="visually-hidden">Search articles</span>
+                    <i class="bi bi-search" aria-hidden="true"></i>
+                    <input id="blogSearch" type="search" class="form-control" placeholder="Search articles, topics, authors">
+                </label>
+            </div>
+            <div id="blogCategoryFilters" class="blog-category-filters" role="group" aria-label="Filter articles by topic">
+                <!--BLOG_CATEGORY_CONTENT_START--><button class="blog-category-filter active" type="button" data-blog-category="all" aria-pressed="true">All topics</button><!--BLOG_CATEGORY_CONTENT_END-->
+            </div>
+            <div class="blog-results-heading">
+                <p id="blogResultCount" aria-live="polite">Loading articles</p>
+                <span>Ideas and guidance from Raj Real Estate</span>
+            </div>
+            <div id="blogPostList" class="blog-post-grid" aria-live="polite">
+                <!--BLOG_POST_CONTENT_START--><p class="blog-empty">Loading articles...</p><!--BLOG_POST_CONTENT_END-->
+            </div>
+            <nav id="blogPagination" class="blog-pagination d-none" aria-label="Blog pages">
+                <button id="blogPrevious" class="blog-page-button" type="button" aria-label="Previous page"><i class="bi bi-arrow-left" aria-hidden="true"></i><span>Previous</span></button>
+                <span id="blogPageLabel" aria-live="polite"></span>
+                <button id="blogNext" class="blog-page-button" type="button" aria-label="Next page"><span>Next</span><i class="bi bi-arrow-right" aria-hidden="true"></i></button>
+            </nav>
+        </section>
     </main>
 
     <footer class="luxury-footer text-light">

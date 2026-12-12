@@ -235,9 +235,170 @@ function projectFromRow(row) {
 }
 
 function blogFromRow(row) {
-    return row
-        ? { ...row, featured_image: normalizeImagePath(row.featured_image) }
-        : row;
+    if (!row) return row;
+    const { tags_json, content_json, slug_locked, ...post } = row;
+    const result = {
+        ...post,
+        tags: JSON.parse(tags_json || "[]"),
+        content_document: content_json ? JSON.parse(content_json) : null,
+        featured_image: normalizeImagePath(row.featured_image),
+        social_image: normalizeImagePath(row.social_image || "")
+    };
+    if (slug_locked !== undefined) result.slug_locked = Boolean(slug_locked);
+    return result;
+}
+
+function validateBlogContentDocument(value) {
+    if (value === undefined || value === null) return null;
+    if (!value || typeof value !== "object" || Array.isArray(value) ||
+        value.type !== "doc" || !Array.isArray(value.children)) {
+        throw new ValidationError("Rich article content must be a document.");
+    }
+
+    let nodeCount = 1;
+    let textLength = 0;
+    const countNode = () => {
+        nodeCount += 1;
+        if (nodeCount > 1000) {
+            throw new ValidationError("Rich article content contains too many elements.");
+        }
+    };
+    const inlineChildren = (children, label) => {
+        if (!Array.isArray(children) || children.length > 1000) {
+            throw new ValidationError(`${label} must contain a valid list of text elements.`);
+        }
+        return children.map(node => {
+            countNode();
+            if (!node || typeof node !== "object" || Array.isArray(node) ||
+                node.type !== "text") {
+                throw new ValidationError(`${label} contains an unsupported element.`);
+            }
+            const textValue = text(node.text, "Rich text", 30000);
+            textLength += textValue.length;
+            if (textLength > 30000) {
+                throw new ValidationError("Rich article text must be 30000 characters or fewer.");
+            }
+            const marks = node.marks === undefined ? [] : node.marks;
+            if (!Array.isArray(marks) || marks.length > 4 ||
+                marks.some(mark => !["bold", "italic", "underline", "strike"].includes(mark)) ||
+                new Set(marks).size !== marks.length) {
+                throw new ValidationError("Rich text contains an unsupported formatting mark.");
+            }
+            const result = { type: "text", text: textValue, marks };
+            if (node.href !== undefined) {
+                const href = text(node.href, "Rich text link", 2000, { required: true });
+                if (/[\u0000-\u0020\\]/.test(href)) {
+                    throw new ValidationError("Rich text links must use a safe URL.");
+                }
+                if (href.startsWith("/")) {
+                    if (href.startsWith("//")) {
+                        throw new ValidationError("Rich text links must use a safe URL.");
+                    }
+                } else {
+                    let parsed;
+                    try {
+                        parsed = new URL(href);
+                    } catch {
+                        throw new ValidationError("Rich text links must use a safe URL.");
+                    }
+                    if (!["http:", "https:", "mailto:"].includes(parsed.protocol) ||
+                        parsed.username || parsed.password) {
+                        throw new ValidationError("Rich text links must use a safe URL.");
+                    }
+                }
+                result.href = href;
+            }
+            return result;
+        });
+    };
+    const blocks = children => {
+        if (!Array.isArray(children) || children.length > 1000) {
+            throw new ValidationError("Rich article content must contain a valid list of blocks.");
+        }
+        return children.map(node => {
+            countNode();
+            if (!node || typeof node !== "object" || Array.isArray(node)) {
+                throw new ValidationError("Rich article content contains an unsupported block.");
+            }
+            if (["paragraph", "blockquote"].includes(node.type)) {
+                return { type: node.type, children: inlineChildren(node.children, node.type) };
+            }
+            if (node.type === "heading") {
+                if (![2, 3].includes(node.level)) {
+                    throw new ValidationError("Rich article headings must use level 2 or 3.");
+                }
+                return {
+                    type: "heading",
+                    level: node.level,
+                    children: inlineChildren(node.children, "Heading")
+                };
+            }
+            if (node.type === "list") {
+                if (typeof node.ordered !== "boolean" || !Array.isArray(node.children) ||
+                    node.children.length > 100) {
+                    throw new ValidationError("Rich article lists must contain valid list items.");
+                }
+                return {
+                    type: "list",
+                    ordered: node.ordered,
+                    children: node.children.map(item => {
+                        countNode();
+                        if (!item || typeof item !== "object" || Array.isArray(item) ||
+                            item.type !== "listItem") {
+                            throw new ValidationError("Rich article lists contain an invalid item.");
+                        }
+                        return {
+                            type: "listItem",
+                            children: inlineChildren(item.children, "List item")
+                        };
+                    })
+                };
+            }
+            if (node.type === "image") {
+                return {
+                    type: "image",
+                    src: validImagePath(node.src, "Inline image", true),
+                    alt: text(node.alt || "", "Inline image description", 300)
+                };
+            }
+            throw new ValidationError("Rich article content contains an unsupported block.");
+        });
+    };
+
+    return { type: "doc", children: blocks(value.children) };
+}
+
+function validateBlogTags(value) {
+    if (!Array.isArray(value) || value.length > 20) {
+        throw new ValidationError("Blog tags must be a list of no more than 20 items.");
+    }
+    const tags = [];
+    const seen = new Set();
+    for (const item of value) {
+        const tag = text(item, "Blog tag", 40, { required: true });
+        const normalized = tag.toLowerCase();
+        if (!seen.has(normalized)) {
+            seen.add(normalized);
+            tags.push(tag);
+        }
+    }
+    return tags;
+}
+
+function validateCanonicalUrl(value) {
+    const canonicalUrl = text(value || "", "Canonical URL", 500);
+    if (!canonicalUrl) return "";
+    let parsed;
+    try {
+        parsed = new URL(canonicalUrl);
+    } catch {
+        throw new ValidationError("Canonical URL must be a valid HTTPS URL.");
+    }
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password ||
+        parsed.hash || !parsed.pathname.startsWith("/blog/")) {
+        throw new ValidationError("Canonical URL must be an HTTPS Blog URL.");
+    }
+    return parsed.href;
 }
 
 function validateBlogPost(body) {
@@ -253,12 +414,24 @@ function validateBlogPost(body) {
         parsedDate.toISOString().slice(0, 10) !== publishedAt) {
         throw new ValidationError("Publication date must be a valid calendar date.");
     }
+    const contentDocument = validateBlogContentDocument(body.contentDocument);
     return {
         slug,
         title: text(body.title, "Title", 180, { required: true }),
         excerpt: text(body.excerpt, "Excerpt", 600, { required: true }),
-        content: text(body.content, "Article content", 30000, { required: true }),
+        content: body.content === undefined && contentDocument
+            ? ""
+            : text(body.content, "Article content", 30000, { required: !contentDocument }),
+        contentDocument,
         category: text(body.category, "Category", 80, { required: true }),
+        author: text(body.author || "Raj Real Estate", "Author", 120, { required: true }),
+        tags: validateBlogTags(body.tags === undefined ? [] : body.tags),
+        seoTitle: text(body.seoTitle || "", "SEO title", 200),
+        seoDescription: text(body.seoDescription || "", "SEO description", 320),
+        canonicalUrl: validateCanonicalUrl(body.canonicalUrl),
+        socialTitle: text(body.socialTitle || "", "Social title", 200),
+        socialDescription: text(body.socialDescription || "", "Social description", 320),
+        socialImage: validImagePath(body.socialImage || "", "Social image"),
         featuredImage: validImagePath(body.featuredImage, "Featured image", true),
         publishedAt,
         status
@@ -785,6 +958,17 @@ async function uploadImage(request, env) {
     }, 201);
 }
 
+function blogContentReferencesImage(contentJson, imagePath) {
+    if (!contentJson) return false;
+    const visit = value => {
+        if (Array.isArray(value)) return value.some(visit);
+        if (!value || typeof value !== "object") return false;
+        if (value.type === "image" && value.src === imagePath) return true;
+        return Object.values(value).some(visit);
+    };
+    return visit(JSON.parse(contentJson));
+}
+
 async function deleteImage(path, env) {
     let filePath;
     try {
@@ -797,7 +981,7 @@ async function deleteImage(path, env) {
             SELECT card_image, gallery_json, layout_image, map_image
             FROM cms_projects
         `).all(),
-        env.DB.prepare("SELECT featured_image FROM cms_blog_posts").all(),
+        env.DB.prepare("SELECT featured_image, social_image, content_json FROM cms_blog_posts").all(),
         env.DB.prepare("SELECT content_json FROM cms_pages").all()
     ]);
     const needle = `/${filePath}`;
@@ -807,7 +991,11 @@ async function deleteImage(path, env) {
     const isUsed = projectRows.some(row =>
         row.card_image === needle || row.layout_image === needle || row.map_image === needle ||
         String(row.gallery_json).includes(needle)
-    ) || blogRows.some(row => row.featured_image === needle) ||
+    ) || blogRows.some(row =>
+        row.featured_image === needle ||
+        row.social_image === needle ||
+        blogContentReferencesImage(row.content_json, needle)
+    ) ||
         pageRows.some(row => String(row.content_json).includes(needle));
     if (isUsed) {
         return json({ error: "This image is still referenced by CMS content. Remove its references before deleting it." }, 409);
@@ -897,7 +1085,9 @@ async function handlePublicApi(request, url, env, segments) {
         }
         if (segments[1] === "blog" && segments.length === 2) {
             const { results = [] } = await env.DB.prepare(`
-                SELECT slug, title, excerpt, content, category, featured_image, published_at
+                SELECT slug, title, excerpt, content, category, featured_image, published_at,
+                       author, tags_json, seo_title, seo_description, canonical_url,
+                       social_title, social_description, social_image, content_json
                 FROM cms_blog_posts WHERE status = 'published'
                 ORDER BY published_at DESC, title COLLATE NOCASE ASC
             `).all();
@@ -905,7 +1095,9 @@ async function handlePublicApi(request, url, env, segments) {
         }
         if (segments[1] === "blog" && segments.length === 3) {
             const post = await env.DB.prepare(`
-                SELECT slug, title, excerpt, content, category, featured_image, published_at
+                SELECT slug, title, excerpt, content, category, featured_image, published_at,
+                       author, tags_json, seo_title, seo_description, canonical_url,
+                       social_title, social_description, social_image, content_json
                 FROM cms_blog_posts WHERE slug = ? AND status = 'published'
             `).bind(segments[2]).first();
             return post
@@ -959,14 +1151,22 @@ async function handleAdminApi(request, url, env, segments) {
     }
     if (segments.length === 2 && segments[1] === "blog" && method === "GET") {
         const { results = [] } = await env.DB.prepare(`
-            SELECT slug, title, excerpt, content, category, featured_image, published_at,
-                   status, created_at, updated_at
-            FROM cms_blog_posts ORDER BY updated_at DESC, title COLLATE NOCASE ASC
+            SELECT cms_blog_posts.*,
+                EXISTS (
+                    SELECT 1 FROM cms_blog_slug_locks
+                    WHERE cms_blog_slug_locks.slug = cms_blog_posts.slug
+                ) AS slug_locked
+            FROM cms_blog_posts
+            ORDER BY updated_at DESC, title COLLATE NOCASE ASC
         `).all();
         return json({ posts: results.map(blogFromRow) });
     }
     if (segments.length === 2 && segments[1] === "blog" && method === "POST") {
         const post = validateBlogPost(await readJson(request));
+        if (await env.DB.prepare("SELECT 1 FROM cms_blog_slug_locks WHERE slug = ?")
+            .bind(post.slug).first()) {
+            return json({ error: "That Blog URL was previously published and is permanently reserved." }, 409);
+        }
         if (await env.DB.prepare("SELECT 1 FROM cms_blog_posts WHERE slug = ?")
             .bind(post.slug).first()) {
             return json({ error: "That post URL is already in use." }, 409);
@@ -975,11 +1175,16 @@ async function handleAdminApi(request, url, env, segments) {
         await env.DB.prepare(`
             INSERT INTO cms_blog_posts
                 (slug, title, excerpt, content, category, featured_image, published_at,
-                 status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 status, created_at, updated_at, author, tags_json, seo_title,
+                 seo_description, canonical_url, social_title, social_description,
+                 social_image, content_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `).bind(
             post.slug, post.title, post.excerpt, post.content, post.category,
-            post.featuredImage, post.publishedAt, post.status, now, now
+            post.featuredImage, post.publishedAt, post.status, now, now, post.author,
+            JSON.stringify(post.tags), post.seoTitle, post.seoDescription,
+            post.canonicalUrl, post.socialTitle, post.socialDescription,
+            post.socialImage, post.contentDocument ? JSON.stringify(post.contentDocument) : ""
         ).run();
         return json({
             post: blogFromRow(await env.DB.prepare("SELECT * FROM cms_blog_posts WHERE slug = ?")
@@ -988,9 +1193,17 @@ async function handleAdminApi(request, url, env, segments) {
     }
     if (segments.length === 3 && segments[1] === "blog" && method === "PUT") {
         const post = validateBlogPost(await readJson(request));
-        if (!await env.DB.prepare("SELECT 1 FROM cms_blog_posts WHERE slug = ?")
-            .bind(segments[2]).first()) {
+        const current = await env.DB.prepare("SELECT slug FROM cms_blog_posts WHERE slug = ?")
+            .bind(segments[2]).first();
+        if (!current) {
             return json({ error: "Blog post not found." }, 404);
+        }
+        if (post.slug !== current.slug &&
+            (await env.DB.prepare("SELECT 1 FROM cms_blog_slug_locks WHERE slug = ?")
+                .bind(current.slug).first() ||
+             await env.DB.prepare("SELECT 1 FROM cms_blog_slug_locks WHERE slug = ?")
+                .bind(post.slug).first())) {
+            return json({ error: "A previously published Blog URL cannot be changed or reused." }, 409);
         }
         if (post.slug !== segments[2] &&
             await env.DB.prepare("SELECT 1 FROM cms_blog_posts WHERE slug = ?")
@@ -1000,12 +1213,19 @@ async function handleAdminApi(request, url, env, segments) {
         await env.DB.prepare(`
             UPDATE cms_blog_posts SET
                 slug = ?, title = ?, excerpt = ?, content = ?, category = ?,
-                featured_image = ?, published_at = ?, status = ?, updated_at = ?
+                featured_image = ?, published_at = ?, status = ?, updated_at = ?,
+                author = ?, tags_json = ?, seo_title = ?, seo_description = ?,
+                canonical_url = ?, social_title = ?, social_description = ?,
+                social_image = ?, content_json = ?
             WHERE slug = ?
         `).bind(
             post.slug, post.title, post.excerpt, post.content, post.category,
             post.featuredImage, post.publishedAt, post.status,
-            new Date().toISOString(), segments[2]
+            new Date().toISOString(), post.author, JSON.stringify(post.tags),
+            post.seoTitle, post.seoDescription, post.canonicalUrl,
+            post.socialTitle, post.socialDescription, post.socialImage,
+            post.contentDocument ? JSON.stringify(post.contentDocument) : "",
+            segments[2]
         ).run();
         return json({
             post: blogFromRow(await env.DB.prepare("SELECT * FROM cms_blog_posts WHERE slug = ?")
@@ -1185,6 +1405,11 @@ export async function handleCmsRequest(request, env) {
         const adminResponse = await handleAdminApi(request, url, env, segments);
         return adminResponse || json({ error: "CMS endpoint not found." }, 404);
     } catch (error) {
+        if (error instanceof Error &&
+            (error.message.includes("BLOG_SLUG_RESERVED") ||
+             error.message.includes("cms_blog_slug_locks.slug"))) {
+            return json({ error: "A previously published Blog URL is permanently reserved." }, 409);
+        }
         if (error instanceof ValidationError) return json({ error: error.message }, 400);
         if (schemaNotReady(error)) {
             return json({

@@ -167,37 +167,138 @@
             </section>
 
             <section id="view-blog" class="view-section d-none">
-                <div class="page-intro">
-                    <div><p class="eyebrow">EDITORIAL</p><h2 class="h3">Blog posts</h2><p class="text-secondary mb-0">Manage drafts and published articles shown on the public blog.</p></div>
-                    <button id="newBlogPostButton" class="btn btn-primary" type="button"><i class="bi bi-plus-lg me-2"></i>New post</button>
-                </div>
-                <div class="panel">
-                    <div class="table-responsive">
-                        <table class="table align-middle mb-0 blog-table">
-                            <thead><tr><th>Article</th><th>Category</th><th>Publication date</th><th>Status</th><th class="blog-actions-heading">Actions</th></tr></thead>
-                            <tbody id="blogRows"><tr><td colspan="5" class="empty-state">Loading posts...</td></tr></tbody>
-                        </table>
+                <div id="blogDashboard">
+                    <div class="page-intro">
+                        <div><p class="eyebrow">EDITORIAL</p><h2 class="h3">Blog posts</h2><p class="text-secondary mb-0">Manage drafts and published articles shown on the public blog.</p></div>
+                        <button id="newBlogPostButton" class="btn btn-primary" type="button"><i class="bi bi-plus-lg me-2"></i>New post</button>
+                    </div>
+                    <div class="blog-summary" id="blogSummary" aria-label="Blog post totals"></div>
+                    <div class="panel blog-list-panel">
+                        <div class="blog-list-toolbar">
+                            <div class="blog-status-tabs" role="tablist" aria-label="Filter blog posts by status">
+                                <button class="blog-status-tab active" type="button" data-blog-status="all" role="tab" aria-selected="true">All <span id="blogCountAll">0</span></button>
+                                <button class="blog-status-tab" type="button" data-blog-status="published" role="tab" aria-selected="false">Published <span id="blogCountPublished">0</span></button>
+                                <button class="blog-status-tab" type="button" data-blog-status="draft" role="tab" aria-selected="false">Drafts <span id="blogCountDraft">0</span></button>
+                            </div>
+                            <div class="blog-filter-controls">
+                                <label class="search-control blog-search"><i class="bi bi-search" aria-hidden="true"></i><span class="visually-hidden">Search blog posts</span><input id="blogSearch" class="form-control" type="search" placeholder="Search posts, tags, authors..."></label>
+                                <select id="blogCategoryFilter" class="form-select" aria-label="Filter by category"><option value="all">All categories</option></select>
+                                <select id="blogAuthorFilter" class="form-select" aria-label="Filter by author"><option value="all">All authors</option></select>
+                                <select id="blogSort" class="form-select" aria-label="Sort blog posts">
+                                    <option value="updated">Recently updated</option>
+                                    <option value="newest">Publication date: newest</option>
+                                    <option value="oldest">Publication date: oldest</option>
+                                    <option value="title">Title: A to Z</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="blog-bulk-toolbar">
+                            <label class="blog-select-page"><input id="blogSelectPage" type="checkbox"><span>Select this page</span></label>
+                            <span id="blogSelectionCount" class="text-secondary">No posts selected</span>
+                            <div class="blog-bulk-actions">
+                                <button class="btn btn-sm btn-outline-secondary" type="button" data-blog-bulk-action="published" disabled>Publish</button>
+                                <button class="btn btn-sm btn-outline-secondary" type="button" data-blog-bulk-action="draft" disabled>Unpublish</button>
+                                <button class="btn btn-sm btn-outline-danger" type="button" data-blog-bulk-action="delete" disabled>Delete</button>
+                            </div>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table align-middle mb-0 blog-table">
+                                <thead><tr><th class="blog-check-column"><span class="visually-hidden">Select</span></th><th>Article</th><th>Status</th><th>Author</th><th>Category &amp; tags</th><th>Published</th><th class="blog-actions-heading">Actions</th></tr></thead>
+                                <tbody id="blogRows"><tr><td colspan="7" class="empty-state">Loading posts...</td></tr></tbody>
+                            </table>
+                        </div>
+                        <div class="blog-pagination">
+                            <label class="blog-page-size">Rows per page
+                                <select id="blogPageSize" class="form-select form-select-sm" aria-label="Rows per page">
+                                    <option value="10">10</option><option value="25">25</option><option value="50">50</option>
+                                </select>
+                            </label>
+                            <span id="blogPageLabel" class="text-secondary" aria-live="polite"></span>
+                            <div class="d-flex gap-2"><button id="blogPrevious" class="btn btn-sm btn-outline-secondary" type="button">Previous</button><button id="blogNext" class="btn btn-sm btn-outline-secondary" type="button">Next</button></div>
+                        </div>
                     </div>
                 </div>
-                <form id="blogForm" class="panel mt-4 d-none">
-                    <div class="panel-heading"><div><p class="eyebrow mb-1">BLOG CONTENT</p><h3 id="blogFormHeading" class="h5 mb-0">New post</h3></div></div>
+
+                <form id="blogForm" class="blog-editor d-none">
                     <input id="blogOriginalSlug" type="hidden">
-                    <div class="row g-3">
-                        <div class="col-md-8"><label class="form-label" for="blogTitle">Title</label><input id="blogTitle" class="form-control" maxlength="180" required></div>
-                        <div class="col-md-4"><label class="form-label" for="blogSlug">URL slug</label><input id="blogSlug" class="form-control" maxlength="100" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required><div class="form-text">Use lowercase letters, numbers, and hyphens.</div></div>
-                        <div class="col-md-6"><label class="form-label" for="blogCategory">Category</label><input id="blogCategory" class="form-control" maxlength="80" required></div>
-                        <div class="col-md-6"><label class="form-label" for="blogPublishedAt">Publication date</label><input id="blogPublishedAt" type="date" class="form-control" required></div>
-                        <div class="col-12"><label class="form-label" for="blogExcerpt">Short excerpt</label><textarea id="blogExcerpt" class="form-control" rows="2" maxlength="600" required></textarea></div>
-                        <div class="col-12"><label class="form-label" for="blogContent">Article content</label><textarea id="blogContent" class="form-control" rows="10" maxlength="30000" required></textarea><div class="form-text">Plain text only. Separate paragraphs with a blank line; HTML is displayed as text.</div></div>
-                        <div class="col-md-8"><label class="form-label" for="blogFeaturedImage">Featured image path</label><input id="blogFeaturedImage" class="form-control" maxlength="500" placeholder="/images/example.png" required><div class="form-text">Use an existing /images/... path or a GitHub-backed /uploads/... path.</div></div>
-                        <div class="col-md-4"><label class="form-label" for="blogUpload">Upload featured image</label><div class="d-flex gap-2"><input id="blogUpload" type="file" class="form-control" accept="image/png,image/jpeg,image/webp,image/gif"><button id="uploadBlogImageButton" class="btn btn-outline-secondary" type="button">Upload</button></div></div>
-                        <div class="col-md-6"><label class="form-label" for="blogReplaceImagePath">Replace existing upload (optional)</label><input id="blogReplaceImagePath" class="form-control" placeholder="/uploads/existing-image.png"><div class="form-text">Replacement keeps the same URL and updates the GitHub file.</div></div>
-                        <div class="col-md-6"><label class="form-label" for="blogDeleteImagePath">Delete unused upload</label><div class="d-flex gap-2"><input id="blogDeleteImagePath" class="form-control" placeholder="/uploads/unused-image.png"><button id="deleteBlogImageButton" class="btn btn-outline-danger" type="button">Delete</button></div><div class="form-text">Referenced images cannot be deleted.</div></div>
-                        <div class="col-md-4"><label class="form-label" for="blogStatus">Publishing status</label><select id="blogStatus" class="form-select"><option value="draft">Unpublished</option><option value="published">Published</option></select></div>
+                    <input id="blogStatus" type="hidden" value="draft">
+                    <input id="blogInlineUpload" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="visually-hidden" tabindex="-1" aria-hidden="true">
+                    <div class="blog-editor-header">
+                        <button id="cancelBlogEditButton" class="btn btn-sm btn-outline-secondary" type="button"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>Back to posts</button>
+                        <div class="blog-editor-heading"><p class="eyebrow mb-1">BLOG CONTENT</p><h2 id="blogFormHeading" class="h4 mb-0">New post</h2></div>
+                        <div class="blog-editor-actions">
+                            <button id="blogPreviewButton" class="btn btn-outline-secondary" type="button">Preview</button>
+                            <button id="blogSaveDraftButton" class="btn btn-outline-secondary" type="submit" data-blog-save-status="draft">Save draft</button>
+                            <button id="blogPublishButton" class="btn btn-primary" type="submit" data-blog-save-status="published">Publish</button>
+                        </div>
                     </div>
-                    <div class="form-actions">
-                        <button id="cancelBlogEditButton" class="btn btn-outline-secondary" type="button">Cancel</button>
-                        <button id="saveBlogPostButton" class="btn btn-primary" type="submit">Save post</button>
+                    <div id="blogPreview" class="blog-preview panel d-none">
+                        <div class="panel-heading"><div><p class="eyebrow mb-1">PREVIEW</p><h3 class="h5 mb-0">Article preview</h3></div><button id="closeBlogPreviewButton" class="btn btn-sm btn-outline-secondary" type="button">Close preview</button></div>
+                        <div class="blog-search-preview"><strong id="blogPreviewSeoTitle"></strong><p id="blogPreviewCanonical" class="mb-1"></p><small id="blogPreviewSeoDescription"></small></div>
+                        <div class="blog-social-preview"><p class="eyebrow mb-2">SOCIAL SHARING PREVIEW</p><img id="blogPreviewSocialImage" class="d-none" alt=""><div><strong id="blogPreviewSocialTitle"></strong><p id="blogPreviewSocialDescription" class="mb-0"></p></div></div>
+                        <article class="blog-preview-article"><h2 id="blogPreviewTitle"></h2><p id="blogPreviewMeta" class="text-secondary"></p><p id="blogPreviewExcerpt" class="lead"></p><img id="blogPreviewFeaturedImage" class="blog-preview-image d-none" alt=""><div id="blogPreviewBody" class="blog-rich-content"></div></article>
+                    </div>
+                    <div class="blog-editor-layout">
+                        <div class="blog-editor-main">
+                            <section class="panel">
+                                <div class="mb-3"><label class="form-label" for="blogTitle">Title</label><input id="blogTitle" class="form-control form-control-lg" maxlength="180" required placeholder="Give your post a clear title"></div>
+                                <div class="mb-3"><label class="form-label" for="blogSlug">URL slug</label><div class="input-group"><span class="input-group-text">/blog/</span><input id="blogSlug" class="form-control" maxlength="100" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required></div><div id="blogSlugHelp" class="form-text">Use lowercase letters, numbers, and hyphens. Published URLs stay reserved even after unpublishing or deletion.</div><div id="blogSlugLockedNote" class="blog-slug-locked d-none"><i class="bi bi-lock-fill" aria-hidden="true"></i><span>This URL was published and is permanently locked. Unpublishing does not make it editable.</span></div></div>
+                                <div class="mb-3"><label class="form-label" for="blogExcerpt">Excerpt</label><textarea id="blogExcerpt" class="form-control" rows="3" maxlength="600" required placeholder="A short summary for the blog listing"></textarea></div>
+                                <div class="mb-2"><label class="form-label" for="blogContentEditor">Content</label>
+                                    <div class="blog-editor-toolbar" role="toolbar" aria-label="Article formatting">
+                                        <select id="blogBlockFormat" class="form-select form-select-sm" aria-label="Block format"><option value="P">Paragraph</option><option value="H2">Heading 2</option><option value="H3">Heading 3</option><option value="BLOCKQUOTE">Quote</option></select>
+                                        <span class="blog-toolbar-divider" aria-hidden="true"></span>
+                                        <button class="blog-tool-button" type="button" data-blog-command="bold" aria-label="Bold"><strong>B</strong></button>
+                                        <button class="blog-tool-button" type="button" data-blog-command="italic" aria-label="Italic"><em>I</em></button>
+                                        <button class="blog-tool-button" type="button" data-blog-command="underline" aria-label="Underline"><u>U</u></button>
+                                        <button class="blog-tool-button" type="button" data-blog-command="strikeThrough" aria-label="Strikethrough"><s>S</s></button>
+                                        <span class="blog-toolbar-divider" aria-hidden="true"></span>
+                                        <button class="blog-tool-button" type="button" data-blog-command="insertUnorderedList" aria-label="Bulleted list"><i class="bi bi-list-ul"></i></button>
+                                        <button class="blog-tool-button" type="button" data-blog-command="insertOrderedList" aria-label="Numbered list"><i class="bi bi-list-ol"></i></button>
+                                        <button id="blogAddLinkButton" class="blog-tool-button" type="button" aria-label="Add link"><i class="bi bi-link-45deg"></i></button>
+                                        <button id="blogInsertImageButton" class="blog-tool-button" type="button" aria-label="Upload and insert image"><i class="bi bi-image"></i></button>
+                                    </div>
+                                    <div id="blogContentEditor" class="blog-content-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Article content" data-placeholder="Write your article. Use the toolbar to add headings, lists, links and images."></div>
+                                    <div class="form-text">Formatting is stored as validated structured content. Pasted HTML is converted to plain text.</div>
+                                </div>
+                            </section>
+                            <section class="panel blog-seo-panel">
+                                <div class="panel-heading"><div><p class="eyebrow mb-1">SEARCH &amp; SOCIAL</p><h3 class="h5 mb-0">SEO and sharing</h3></div></div>
+                                <div class="row g-3">
+                                    <div class="col-12"><label class="form-label" for="blogSeoTitle">SEO title</label><input id="blogSeoTitle" class="form-control" maxlength="200" placeholder="Defaults to the article title"><div class="form-text"><span id="blogSeoTitleCount">0</span>/200 characters</div></div>
+                                    <div class="col-12"><label class="form-label" for="blogSeoDescription">Meta description</label><textarea id="blogSeoDescription" class="form-control" rows="2" maxlength="320" placeholder="Describe this article for search results"></textarea><div class="form-text"><span id="blogSeoDescriptionCount">0</span>/320 characters</div></div>
+                                    <div class="col-12"><label class="form-label" for="blogCanonicalUrl">Canonical URL</label><input id="blogCanonicalUrl" class="form-control" type="url" maxlength="2000" placeholder="https://example.com/blog/your-slug"></div>
+                                    <div class="col-md-6"><label class="form-label" for="blogSocialTitle">Social title</label><input id="blogSocialTitle" class="form-control" maxlength="200" placeholder="Defaults to SEO title"></div>
+                                    <div class="col-md-6"><label class="form-label" for="blogSocialDescription">Social description</label><textarea id="blogSocialDescription" class="form-control" rows="2" maxlength="320" placeholder="Defaults to meta description"></textarea></div>
+                                    <div class="col-12"><label class="form-label" for="blogSocialImage">Social image path</label><input id="blogSocialImage" class="form-control" maxlength="500" placeholder="/images/example.png"><div class="form-text">Use a site image path or a GitHub-backed /uploads/ path.</div><img id="blogSocialImagePreview" class="blog-image-preview blog-social-image-preview d-none" alt="Social sharing image preview"></div>
+                                </div>
+                            </section>
+                        </div>
+                        <aside class="blog-editor-sidebar">
+                            <section class="panel">
+                                <div class="panel-heading"><div><p class="eyebrow mb-1">PUBLISHING</p><h3 class="h5 mb-0">Status</h3></div></div>
+                                <label class="form-label" for="blogStatusDisplay">Post status</label><select id="blogStatusDisplay" class="form-select"><option value="draft">Draft</option><option value="published">Published</option></select>
+                                <label class="form-label mt-3" for="blogPublishedAt">Publication date</label><input id="blogPublishedAt" type="date" class="form-control" required>
+                                <p class="form-text mb-0 mt-2">Scheduling is not available. Published posts appear on the public blog immediately.</p>
+                            </section>
+                            <section class="panel">
+                                <div class="panel-heading"><div><p class="eyebrow mb-1">ARTICLE DETAILS</p><h3 class="h5 mb-0">Organization</h3></div></div>
+                                <label class="form-label" for="blogAuthor">Author</label><input id="blogAuthor" class="form-control mb-3" maxlength="120" required>
+                                <label class="form-label" for="blogCategory">Category</label><input id="blogCategory" class="form-control mb-3" maxlength="80" required placeholder="e.g. Market insights">
+                                <label class="form-label" for="blogTags">Tags</label><input id="blogTags" class="form-control" maxlength="900" placeholder="Property, Jaipur, Investment"><div class="form-text">Separate tags with commas (up to 20).</div>
+                            </section>
+                            <section class="panel">
+                                <div class="panel-heading"><div><p class="eyebrow mb-1">MEDIA</p><h3 class="h5 mb-0">Featured image</h3></div></div>
+                                <img id="blogFeaturedImagePreview" class="blog-image-preview d-none" alt="Featured image preview">
+                                <label class="form-label" for="blogFeaturedImage">Image path</label><input id="blogFeaturedImage" class="form-control" maxlength="500" placeholder="/images/example.png" required>
+                                <div class="d-grid mt-2"><label class="btn btn-outline-secondary" for="blogUpload"><i class="bi bi-upload me-2" aria-hidden="true"></i>Choose image to upload</label><input id="blogUpload" type="file" class="visually-hidden" accept="image/png,image/jpeg,image/webp,image/gif"><button id="uploadBlogImageButton" class="btn btn-sm btn-outline-secondary mt-2" type="button">Upload selected image</button></div>
+                                <div class="form-text mt-2">Images are committed through the existing authenticated GitHub upload API.</div>
+                                <details class="blog-image-tools mt-3"><summary>Manage existing uploads</summary>
+                                    <label class="form-label mt-3" for="blogReplaceImagePath">Replace existing upload</label><input id="blogReplaceImagePath" class="form-control" placeholder="/uploads/existing-image.png"><div class="form-text">Replacement keeps the same URL.</div>
+                                    <label class="form-label mt-3" for="blogDeleteImagePath">Delete unused upload</label><div class="d-flex gap-2"><input id="blogDeleteImagePath" class="form-control" placeholder="/uploads/unused-image.png"><button id="deleteBlogImageButton" class="btn btn-outline-danger" type="button">Delete</button></div><div class="form-text">Referenced featured, social, and inline images cannot be deleted.</div>
+                                </details>
+                            </section>
+                        </aside>
                     </div>
                 </form>
             </section>
@@ -301,6 +402,7 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="/admin/blog-ui.js"></script>
     <script src="/admin/admin.js"></script>
 </body>
 </html>

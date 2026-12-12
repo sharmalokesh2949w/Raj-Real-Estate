@@ -96,14 +96,16 @@ function loadHandler(relativePath, exportName, globals = {}) {
 function createD1({ migrate = true } = {}) {
     const database = new DatabaseSync(":memory:");
     if (migrate) {
-        database.exec(fs.readFileSync(
-            path.join(root, "migrations/0001_cms_schema.sql"),
-            "utf8"
-        ));
-        database.exec(fs.readFileSync(
-            path.join(root, "migrations/0002_career_applications.sql"),
-            "utf8"
-        ));
+        for (const migration of [
+            "0001_cms_schema.sql",
+            "0002_career_applications.sql",
+            "0003_blog_management.sql"
+        ]) {
+            database.exec(fs.readFileSync(
+                path.join(root, "migrations", migration),
+                "utf8"
+            ));
+        }
     }
 
     const binding = {
@@ -205,6 +207,107 @@ function blogPayload(overrides = {}) {
         ...overrides
     };
 }
+
+test("Blog migration preserves existing records and permanently reserves published slugs", () => {
+    const database = new DatabaseSync(":memory:");
+    for (const migration of ["0001_cms_schema.sql", "0002_career_applications.sql"]) {
+        database.exec(fs.readFileSync(path.join(root, "migrations", migration), "utf8"));
+    }
+
+    database.prepare(`
+        INSERT INTO cms_blog_posts
+            (slug, title, excerpt, content, category, featured_image, published_at,
+             status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+        "legacy-published-url",
+        "Legacy title",
+        "Legacy excerpt",
+        "Legacy body remains plain text.",
+        "Legacy category",
+        "/images/logo.png",
+        "2024-02-03",
+        "published",
+        "2024-01-01T00:00:00.000Z",
+        "2024-02-03T00:00:00.000Z"
+    );
+    database.prepare(`
+        INSERT INTO cms_projects (slug, name, page_path, updated_at)
+        VALUES ('synthetic-project', 'Synthetic project', '/projects/synthetic-project', '2024-01-01')
+    `).run();
+    database.prepare(`
+        INSERT INTO cms_pages (slug, path, label, title, seo_title, updated_at)
+        VALUES ('synthetic-page', '/synthetic.html', 'Synthetic page', 'Synthetic title', 'Synthetic SEO', '2024-01-01')
+    `).run();
+    database.prepare(`
+        INSERT INTO inquiries (name, phone, submitted_at)
+        VALUES ('Synthetic inquiry', '5550100', '2024-01-01')
+    `).run();
+    database.prepare(`
+        INSERT INTO career_applications
+            (name, phone, email, address, qualification, experience, applied_position, submitted_at)
+        VALUES ('Synthetic applicant', '5550101', 'applicant@example.invalid', 'Synthetic address',
+                'Synthetic qualification', 'Synthetic experience', 'Synthetic role', '2024-01-01')
+    `).run();
+
+    const legacyPostBefore = database.prepare(`
+        SELECT slug, title, excerpt, content, category, featured_image, published_at,
+               status, created_at, updated_at
+        FROM cms_blog_posts WHERE slug = 'legacy-published-url'
+    `).get();
+    const nonBlogBefore = {
+        project: database.prepare("SELECT slug, name, page_path FROM cms_projects").get(),
+        page: database.prepare("SELECT slug, path, title FROM cms_pages").get(),
+        inquiry: database.prepare("SELECT name, phone FROM inquiries").get(),
+        career: database.prepare("SELECT name, applied_position FROM career_applications").get()
+    };
+
+    database.exec(fs.readFileSync(
+        path.join(root, "migrations/0003_blog_management.sql"),
+        "utf8"
+    ));
+
+    assert.deepEqual(database.prepare(`
+        SELECT slug, title, excerpt, content, category, featured_image, published_at,
+               status, created_at, updated_at
+        FROM cms_blog_posts WHERE slug = 'legacy-published-url'
+    `).get(), legacyPostBefore);
+    assert.deepEqual(
+        Object.assign({}, database.prepare(
+            "SELECT author, tags_json, seo_title, content_json FROM cms_blog_posts"
+        ).get()),
+        { author: "Raj Real Estate", tags_json: "[]", seo_title: "", content_json: "" }
+    );
+    assert.deepEqual(
+        Object.assign({}, database.prepare(
+            "SELECT slug, locked_at FROM cms_blog_slug_locks"
+        ).get()),
+        { slug: "legacy-published-url", locked_at: "2024-02-03" }
+    );
+    assert.deepEqual({
+        project: database.prepare("SELECT slug, name, page_path FROM cms_projects").get(),
+        page: database.prepare("SELECT slug, path, title FROM cms_pages").get(),
+        inquiry: database.prepare("SELECT name, phone FROM inquiries").get(),
+        career: database.prepare("SELECT name, applied_position FROM career_applications").get()
+    }, nonBlogBefore);
+
+    assert.throws(() => database.prepare(`
+        UPDATE cms_blog_posts SET slug = 'renamed-legacy-url'
+        WHERE slug = 'legacy-published-url'
+    `).run(), /BLOG_SLUG_RESERVED/);
+    database.prepare("DELETE FROM cms_blog_posts WHERE slug = 'legacy-published-url'").run();
+    assert.throws(() => database.prepare(`
+        INSERT INTO cms_blog_posts
+            (slug, title, excerpt, content, category, featured_image, published_at,
+             status, created_at, updated_at)
+        VALUES ('legacy-published-url', 'Replacement', 'Excerpt', 'Body', 'Category',
+                '/images/logo.png', '2026-12-02', 'draft', '2026-12-02', '2026-12-02')
+    `).run(), /BLOG_SLUG_RESERVED/);
+    assert.equal(
+        database.prepare("SELECT slug FROM cms_blog_slug_locks").get().slug,
+        "legacy-published-url"
+    );
+});
 
 function addAdmin(database) {
     const salt = "synthetic-test-salt";
@@ -457,6 +560,293 @@ test("public project/blog formats and authenticated project/blog CRUD work", asy
         jsonRequest("/api/cms/public/blog/test-article"),
         env
     )).status, 404);
+});
+
+test("Blog APIs preserve metadata and accept only safe structured rich content", async () => {
+    const { cms } = loadCms();
+    const ready = createD1();
+    addAdmin(ready.database);
+    const env = { DB: ready.binding };
+    const signedIn = await login(cms, env);
+    const contentDocument = {
+        type: "doc",
+        children: [
+            {
+                type: "heading",
+                level: 2,
+                children: [{ type: "text", text: "Synthetic heading", marks: ["bold"] }]
+            },
+            {
+                type: "paragraph",
+                children: [{
+                    type: "text",
+                    text: "Safe link",
+                    marks: ["italic"],
+                    href: "https://example.invalid/article"
+                }]
+            },
+            { type: "image", src: "/uploads/inline-image.png", alt: "Synthetic inline image" }
+        ]
+    };
+    const created = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/admin/blog", {
+            method: "POST",
+            cookie: signedIn.cookie,
+            body: blogPayload({
+                slug: "metadata-rich-post",
+                status: "published",
+                author: "Synthetic editor",
+                tags: ["Investing", "Property", "investing"],
+                seoTitle: "Synthetic SEO title",
+                seoDescription: "Synthetic SEO description",
+                canonicalUrl: "https://rajrealestate.co/blog/metadata-rich-post",
+                socialTitle: "Synthetic social title",
+                socialDescription: "Synthetic social description",
+                socialImage: "/uploads/social-image.png",
+                contentDocument
+            })
+        }),
+        env
+    );
+    assert.equal(created.status, 201);
+    const createdPost = (await created.json()).post;
+    assert.equal(createdPost.author, "Synthetic editor");
+    assert.deepEqual(createdPost.tags, ["Investing", "Property"]);
+    assert.equal(createdPost.seo_title, "Synthetic SEO title");
+    assert.equal(createdPost.seo_description, "Synthetic SEO description");
+    assert.equal(createdPost.canonical_url, "https://rajrealestate.co/blog/metadata-rich-post");
+    assert.equal(createdPost.social_title, "Synthetic social title");
+    assert.equal(createdPost.social_description, "Synthetic social description");
+    assert.equal(createdPost.social_image, "/uploads/social-image.png");
+    assert.deepEqual(createdPost.content_document, contentDocument);
+
+    const updated = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/admin/blog/metadata-rich-post", {
+            method: "PUT",
+            cookie: signedIn.cookie,
+            body: blogPayload({
+                slug: "metadata-rich-post",
+                author: "Updated synthetic editor",
+                tags: ["Homes"],
+                seoTitle: "Updated SEO title",
+                seoDescription: "Updated SEO description",
+                canonicalUrl: "https://rajrealestate.co/blog/metadata-rich-post",
+                socialTitle: "Updated social title",
+                socialDescription: "Updated social description",
+                socialImage: "/uploads/updated-social-image.png",
+                contentDocument
+            })
+        }),
+        env
+    );
+    assert.equal(updated.status, 200);
+    assert.equal((await updated.json()).post.author, "Updated synthetic editor");
+
+    const publicPost = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/public/blog/metadata-rich-post"),
+        env
+    );
+    assert.equal(publicPost.status, 200);
+    const publicPostData = (await publicPost.json()).post;
+    assert.equal(publicPostData.seo_title, "Updated SEO title");
+    assert.equal(publicPostData.social_image, "/uploads/updated-social-image.png");
+    assert.deepEqual(publicPostData.tags, ["Homes"]);
+    assert.deepEqual(publicPostData.content_document, contentDocument);
+
+    const unsafeLink = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/admin/blog", {
+            method: "POST",
+            cookie: signedIn.cookie,
+            body: blogPayload({
+                slug: "unsafe-rich-link",
+                status: "draft",
+                contentDocument: {
+                    type: "doc",
+                    children: [{
+                        type: "paragraph",
+                        children: [{
+                            type: "text",
+                            text: "Unsafe",
+                            href: "javascript:alert(1)"
+                        }]
+                    }]
+                }
+            })
+        }),
+        env
+    );
+    assert.equal(unsafeLink.status, 400);
+
+    const unsafeImage = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/admin/blog", {
+            method: "POST",
+            cookie: signedIn.cookie,
+            body: blogPayload({
+                slug: "unsafe-rich-image",
+                status: "draft",
+                contentDocument: {
+                    type: "doc",
+                    children: [{ type: "image", src: "https://example.invalid/image.png", alt: "" }]
+                }
+            })
+        }),
+        env
+    );
+    assert.equal(unsafeImage.status, 400);
+});
+
+test("published Blog slugs remain reserved after unpublishing and deletion", async () => {
+    const { cms } = loadCms();
+    const ready = createD1();
+    addAdmin(ready.database);
+    const env = { DB: ready.binding };
+    const signedIn = await login(cms, env);
+    const slug = "permanently-reserved-article";
+
+    const created = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/admin/blog", {
+            method: "POST",
+            cookie: signedIn.cookie,
+            body: blogPayload({ slug, status: "draft" })
+        }),
+        env
+    );
+    assert.equal(created.status, 201);
+
+    const initialAdminList = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/admin/blog", { cookie: signedIn.cookie }),
+        env
+    );
+    assert.equal(initialAdminList.status, 200);
+    assert.equal((await initialAdminList.json()).posts[0].slug_locked, false);
+
+    const published = await cms.handleCmsRequest(
+        jsonRequest(`/api/cms/admin/blog/${slug}`, {
+            method: "PUT",
+            cookie: signedIn.cookie,
+            body: blogPayload({ slug, status: "published" })
+        }),
+        env
+    );
+    assert.equal(published.status, 200);
+    assert.equal(
+        ready.database.prepare("SELECT slug FROM cms_blog_slug_locks WHERE slug = ?").get(slug).slug,
+        slug
+    );
+
+    const unpublished = await cms.handleCmsRequest(
+        jsonRequest(`/api/cms/admin/blog/${slug}`, {
+            method: "PUT",
+            cookie: signedIn.cookie,
+            body: blogPayload({ slug, status: "draft" })
+        }),
+        env
+    );
+    assert.equal(unpublished.status, 200);
+    const unpublishedAdminList = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/admin/blog", { cookie: signedIn.cookie }),
+        env
+    );
+    assert.equal(unpublishedAdminList.status, 200);
+    assert.equal((await unpublishedAdminList.json()).posts[0].slug_locked, true);
+
+    const renamed = await cms.handleCmsRequest(
+        jsonRequest(`/api/cms/admin/blog/${slug}`, {
+            method: "PUT",
+            cookie: signedIn.cookie,
+            body: blogPayload({ slug: "changed-reserved-article", status: "draft" })
+        }),
+        env
+    );
+    assert.equal(renamed.status, 409);
+
+    const deleted = await cms.handleCmsRequest(
+        jsonRequest(`/api/cms/admin/blog/${slug}`, {
+            method: "DELETE",
+            cookie: signedIn.cookie
+        }),
+        env
+    );
+    assert.equal(deleted.status, 204);
+
+    const recreated = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/admin/blog", {
+            method: "POST",
+            cookie: signedIn.cookie,
+            body: blogPayload({ slug, status: "draft" })
+        }),
+        env
+    );
+    assert.equal(recreated.status, 409);
+    assert.equal(
+        ready.database.prepare("SELECT slug FROM cms_blog_slug_locks WHERE slug = ?").get(slug).slug,
+        slug
+    );
+});
+
+test("Blog featured, social, and inline images block deletion before GitHub requests", async () => {
+    let githubRequests = 0;
+    const { cms } = loadCms(async () => {
+        githubRequests += 1;
+        throw new Error("Unexpected GitHub request in synthetic image-reference test.");
+    });
+    const ready = createD1();
+    addAdmin(ready.database);
+    const env = {
+        DB: ready.binding,
+        GITHUB_TOKEN: "synthetic-token",
+        GITHUB_OWNER: "synthetic-owner",
+        GITHUB_REPO: "synthetic-repo",
+        GITHUB_BRANCH: "main",
+        GITHUB_ENVIRONMENT: "production",
+        GITHUB_UPLOAD_DIR: "uploads"
+    };
+    const signedIn = await login(cms, env);
+    const references = [
+        { slug: "featured-reference", featuredImage: "/uploads/featured.png" },
+        { slug: "social-reference", socialImage: "/uploads/social.png" },
+        {
+            slug: "inline-reference",
+            contentDocument: {
+                type: "doc",
+                children: [{ type: "image", src: "/uploads/inline.png", alt: "Synthetic image" }]
+            }
+        }
+    ];
+
+    for (const reference of references) {
+        const path = reference.featuredImage || reference.socialImage ||
+            reference.contentDocument.children[0].src;
+        const created = await cms.handleCmsRequest(
+            jsonRequest("/api/cms/admin/blog", {
+                method: "POST",
+                cookie: signedIn.cookie,
+                body: blogPayload({
+                    slug: reference.slug,
+                    status: "draft",
+                    featuredImage: reference.featuredImage || "/images/logo.png",
+                    socialImage: reference.socialImage || "",
+                    ...(reference.contentDocument
+                        ? { contentDocument: reference.contentDocument }
+                        : {})
+                })
+            }),
+            env
+        );
+        assert.equal(created.status, 201);
+
+        const deletion = await cms.handleCmsRequest(
+            jsonRequest("/api/cms/admin/uploads", {
+                method: "DELETE",
+                cookie: signedIn.cookie,
+                body: { path }
+            }),
+            env
+        );
+        assert.equal(deletion.status, 409, reference.slug);
+    }
+
+    assert.equal(githubRequests, 0);
 });
 
 test("inquiry and career submissions validate and persist; unavailable storage returns 503", async () => {

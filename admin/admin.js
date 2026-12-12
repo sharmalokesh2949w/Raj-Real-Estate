@@ -11,6 +11,22 @@ const state = {
     careerPages: 1,
     careerSearchTimer: null
 };
+const blogState = {
+    posts: [],
+    status: "all",
+    category: "all",
+    author: "all",
+    sort: "updated",
+    query: "",
+    page: 1,
+    pageSize: 10,
+    selected: new Set()
+};
+let blogOriginalContent = "";
+let blogOriginalDocument = null;
+let blogEditorDirty = false;
+let blogEditorSelection = null;
+let blogSlugWasEdited = false;
 const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById("projectModal"));
 
 function notify(message, error = false) {
@@ -455,64 +471,232 @@ async function loadProjects() {
 
 async function loadBlogPosts() {
     const rows = document.getElementById("blogRows");
-    tableMessage(rows, 5, "Loading posts...");
+    tableMessage(rows, 7, "Loading posts...");
     try {
         const { posts } = await request("/admin/blog");
-        if (!posts.length) {
-            tableMessage(rows, 5, "No blog posts yet. Create the first post to get started.");
-            return;
-        }
-        rows.replaceChildren(...posts.map(post => {
-            const row = document.createElement("tr");
-            const articleCell = document.createElement("td");
-            const identity = document.createElement("div");
-            identity.className = "project-cell";
-            const image = document.createElement("img");
-            image.className = "project-thumb";
-            image.src = post.featured_image;
-            image.alt = "";
-            const name = document.createElement("div");
-            const title = document.createElement("strong");
-            title.textContent = post.title;
-            const slug = document.createElement("small");
-            slug.textContent = post.slug;
-            name.append(title, slug);
-            identity.append(image, name);
-            articleCell.append(identity);
-
-            const category = document.createElement("td");
-            category.textContent = post.category;
-            const date = document.createElement("td");
-            date.textContent = post.published_at;
-            const status = document.createElement("td");
-            status.append(statusPill(post.status));
-            const actions = document.createElement("td");
-            actions.className = "blog-actions-cell";
-            const edit = document.createElement("button");
-            edit.className = "btn btn-sm blog-action blog-action-edit";
-            edit.type = "button";
-            edit.textContent = "Edit";
-            edit.setAttribute("aria-label", `Edit ${post.title}`);
-            edit.addEventListener("click", () => fillBlogForm(post));
-            const toggle = document.createElement("button");
-            toggle.className = `btn btn-sm blog-action ${post.status === "published" ? "blog-action-unpublish" : "blog-action-publish"}`;
-            toggle.type = "button";
-            toggle.textContent = post.status === "published" ? "Unpublish" : "Publish";
-            toggle.setAttribute("aria-label", `${toggle.textContent} ${post.title}`);
-            toggle.addEventListener("click", () => updateBlogStatus(post, toggle));
-            const remove = document.createElement("button");
-            remove.className = "btn btn-sm blog-action blog-action-delete";
-            remove.type = "button";
-            remove.textContent = "Delete";
-            remove.setAttribute("aria-label", `Delete ${post.title}`);
-            remove.addEventListener("click", () => deleteBlogPost(post, remove));
-            actions.append(edit, toggle, remove);
-            row.append(articleCell, category, date, status, actions);
-            return row;
-        }));
+        blogState.posts = Array.isArray(posts) ? posts : [];
+        const existingSlugs = new Set(blogState.posts.map(post => post.slug));
+        blogState.selected = new Set([...blogState.selected].filter(slug => existingSlugs.has(slug)));
+        populateBlogFilters();
+        renderBlogPosts();
     } catch (error) {
-        tableMessage(rows, 5, error.message);
+        tableMessage(rows, 7, error.message);
     }
+}
+
+function populateBlogFilters() {
+    const categories = [...new Set(blogState.posts.map(post => post.category).filter(Boolean))]
+        .sort((left, right) => left.localeCompare(right));
+    const authors = [...new Set(blogState.posts.map(post => post.author).filter(Boolean))]
+        .sort((left, right) => left.localeCompare(right));
+    const categorySelect = document.getElementById("blogCategoryFilter");
+    const authorSelect = document.getElementById("blogAuthorFilter");
+    const fill = (select, firstLabel, values, selected) => {
+        const options = [new Option(firstLabel, "all"), ...values.map(value => new Option(value, value))];
+        select.replaceChildren(...options);
+        select.value = values.includes(selected) ? selected : "all";
+    };
+    fill(categorySelect, "All categories", categories, blogState.category);
+    fill(authorSelect, "All authors", authors, blogState.author);
+    blogState.category = categorySelect.value;
+    blogState.author = authorSelect.value;
+}
+
+function blogStatusCounts() {
+    return {
+        all: blogState.posts.length,
+        published: blogState.posts.filter(post => post.status === "published").length,
+        draft: blogState.posts.filter(post => post.status === "draft").length
+    };
+}
+
+function renderBlogSummary() {
+    const counts = blogStatusCounts();
+    document.getElementById("blogCountAll").textContent = counts.all;
+    document.getElementById("blogCountPublished").textContent = counts.published;
+    document.getElementById("blogCountDraft").textContent = counts.draft;
+    const summary = document.getElementById("blogSummary");
+    const cards = [
+        ["All posts", counts.all, "Every article in your library"],
+        ["Published", counts.published, "Visible to blog visitors"],
+        ["Drafts", counts.draft, "Only visible to administrators"]
+    ];
+    summary.replaceChildren(...cards.map(([label, count, note]) => {
+        const card = document.createElement("div");
+        card.className = "blog-summary-card";
+        const name = document.createElement("span");
+        name.textContent = label;
+        const value = document.createElement("strong");
+        value.textContent = count;
+        const detail = document.createElement("small");
+        detail.textContent = note;
+        card.append(name, value, detail);
+        return card;
+    }));
+    document.querySelectorAll("[data-blog-status]").forEach(button => {
+        const active = button.dataset.blogStatus === blogState.status;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-selected", String(active));
+    });
+}
+
+function blogImagePathAllowed(value) {
+    return typeof value === "string" &&
+        /^\/(?:images|uploads)\//.test(value) &&
+        !value.includes("..") &&
+        !/[\\\u0000-\u001f]/.test(value);
+}
+
+function setBlogImagePreview(inputId, previewId) {
+    const input = document.getElementById(inputId);
+    const preview = document.getElementById(previewId);
+    const path = input.value.trim();
+    if (!blogImagePathAllowed(path)) {
+        preview.removeAttribute("src");
+        preview.classList.add("d-none");
+        return;
+    }
+    preview.src = path;
+    preview.classList.remove("d-none");
+}
+
+function formatBlogDate(value) {
+    if (!value) return "—";
+    const date = new Date(`${value}T00:00:00`);
+    return Number.isNaN(date.getTime())
+        ? value
+        : new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" }).format(date);
+}
+
+function getVisibleBlogPosts() {
+    return window.BlogAdminUI.filterAndSortPosts(blogState.posts, {
+        query: blogState.query,
+        status: blogState.status,
+        category: blogState.category,
+        author: blogState.author,
+        sort: blogState.sort
+    });
+}
+
+function renderBlogPosts() {
+    const rows = document.getElementById("blogRows");
+    const allVisiblePosts = getVisibleBlogPosts();
+    const page = window.BlogAdminUI.paginatePosts(
+        allVisiblePosts,
+        blogState.page,
+        blogState.pageSize
+    );
+    blogState.page = page.page;
+    renderBlogSummary();
+    if (!blogState.posts.length) {
+        tableMessage(rows, 7, "No blog posts yet. Create the first post to get started.");
+    } else if (!allVisiblePosts.length) {
+        tableMessage(rows, 7, "No posts match these filters. Try changing your search or filters.");
+    } else {
+        rows.replaceChildren(...page.items.map(renderBlogRow));
+    }
+
+    document.getElementById("blogPageLabel").textContent =
+        `Showing ${page.start}–${page.end} of ${page.total}`;
+    document.getElementById("blogPrevious").disabled = page.page <= 1;
+    document.getElementById("blogNext").disabled = page.page >= page.totalPages;
+    const selectPage = document.getElementById("blogSelectPage");
+    selectPage.checked = page.items.length > 0 &&
+        page.items.every(post => blogState.selected.has(post.slug));
+    selectPage.indeterminate = !selectPage.checked &&
+        page.items.some(post => blogState.selected.has(post.slug));
+    const selectedCount = blogState.selected.size;
+    document.getElementById("blogSelectionCount").textContent = selectedCount
+        ? `${selectedCount} post${selectedCount === 1 ? "" : "s"} selected`
+        : "No posts selected";
+    document.querySelectorAll("[data-blog-bulk-action]").forEach(button => {
+        button.disabled = selectedCount === 0;
+    });
+}
+
+function renderBlogRow(post) {
+    const row = document.createElement("tr");
+    const checkCell = document.createElement("td");
+    checkCell.className = "blog-check-column";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = blogState.selected.has(post.slug);
+    checkbox.setAttribute("aria-label", `Select ${post.title}`);
+    checkbox.addEventListener("change", () => {
+        if (checkbox.checked) blogState.selected.add(post.slug);
+        else blogState.selected.delete(post.slug);
+        renderBlogPosts();
+    });
+    checkCell.append(checkbox);
+
+    const articleCell = document.createElement("td");
+    const identity = document.createElement("div");
+    identity.className = "blog-article-cell";
+    if (blogImagePathAllowed(post.featured_image)) {
+        const image = document.createElement("img");
+        image.className = "blog-list-thumb";
+        image.src = post.featured_image;
+        image.alt = "";
+        image.loading = "lazy";
+        identity.append(image);
+    } else {
+        const placeholder = document.createElement("span");
+        placeholder.className = "blog-list-thumb blog-image-placeholder";
+        const icon = document.createElement("i");
+        icon.className = "bi bi-image";
+        icon.setAttribute("aria-hidden", "true");
+        placeholder.append(icon);
+        identity.append(placeholder);
+    }
+    const name = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = post.title;
+    const slug = document.createElement("small");
+    slug.textContent = `/blog/${post.slug}`;
+    name.append(title, slug);
+    identity.append(name);
+    articleCell.append(identity);
+
+    const status = document.createElement("td");
+    status.append(statusPill(post.status));
+    const author = document.createElement("td");
+    author.textContent = post.author || "Raj Real Estate";
+    const category = document.createElement("td");
+    const categoryName = document.createElement("span");
+    categoryName.className = "blog-category-label";
+    categoryName.textContent = post.category || "Uncategorized";
+    category.append(categoryName);
+    (Array.isArray(post.tags) ? post.tags : []).forEach(tag => {
+        const tagBadge = document.createElement("span");
+        tagBadge.className = "blog-tag";
+        tagBadge.textContent = tag;
+        category.append(tagBadge);
+    });
+    const date = document.createElement("td");
+    date.textContent = formatBlogDate(post.published_at);
+    const actions = document.createElement("td");
+    actions.className = "blog-actions-cell";
+    const edit = document.createElement("button");
+    edit.className = "btn btn-sm blog-action blog-action-edit";
+    edit.type = "button";
+    edit.textContent = "Edit";
+    edit.setAttribute("aria-label", `Edit ${post.title}`);
+    edit.addEventListener("click", () => fillBlogForm(post));
+    const toggle = document.createElement("button");
+    toggle.className = `btn btn-sm blog-action ${post.status === "published" ? "blog-action-unpublish" : "blog-action-publish"}`;
+    toggle.type = "button";
+    toggle.textContent = post.status === "published" ? "Unpublish" : "Publish";
+    toggle.setAttribute("aria-label", `${toggle.textContent} ${post.title}`);
+    toggle.addEventListener("click", () => updateBlogStatus(post, toggle));
+    const remove = document.createElement("button");
+    remove.className = "btn btn-sm blog-action blog-action-delete";
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.setAttribute("aria-label", `Delete ${post.title}`);
+    remove.addEventListener("click", () => deleteBlogPost(post, remove));
+    actions.append(edit, toggle, remove);
+    row.append(checkCell, articleCell, status, author, category, date, actions);
+    return row;
 }
 
 function fillBlogForm(post = null) {
@@ -521,28 +705,370 @@ function fillBlogForm(post = null) {
     document.getElementById("blogOriginalSlug").value = post?.slug || "";
     document.getElementById("blogTitle").value = post?.title || "";
     document.getElementById("blogSlug").value = post?.slug || "";
+    blogSlugWasEdited = Boolean(post);
+    const slugLocked = window.BlogAdminUI.slugIsLocked(post);
+    document.getElementById("blogSlug").readOnly = slugLocked;
+    document.getElementById("blogSlugLockedNote").classList.toggle("d-none", !slugLocked);
     document.getElementById("blogCategory").value = post?.category || "";
     document.getElementById("blogPublishedAt").value = post?.published_at || new Date().toISOString().slice(0, 10);
     document.getElementById("blogExcerpt").value = post?.excerpt || "";
-    document.getElementById("blogContent").value = post?.content || "";
+    document.getElementById("blogAuthor").value = post?.author || "Raj Real Estate";
+    document.getElementById("blogTags").value = (post?.tags || []).join(", ");
+    document.getElementById("blogSeoTitle").value = post?.seo_title || "";
+    document.getElementById("blogSeoDescription").value = post?.seo_description || "";
+    document.getElementById("blogCanonicalUrl").value = post?.canonical_url || "";
+    document.getElementById("blogSocialTitle").value = post?.social_title || "";
+    document.getElementById("blogSocialDescription").value = post?.social_description || "";
+    document.getElementById("blogSocialImage").value = post?.social_image || "";
     document.getElementById("blogFeaturedImage").value = post?.featured_image || "";
-    document.getElementById("blogStatus").value = post?.status || "draft";
+    const status = post?.status || "draft";
+    document.getElementById("blogStatus").value = status;
+    document.getElementById("blogStatusDisplay").value = status;
     document.getElementById("blogFormHeading").textContent = post ? "Edit post" : "New post";
+    document.getElementById("blogPublishButton").textContent =
+        post?.status === "published" ? "Update published post" : "Publish";
+    blogOriginalContent = post?.content || "";
+    blogOriginalDocument = post?.content_document || null;
+    blogEditorDirty = false;
+    blogEditorSelection = null;
+    const contentDocument = blogOriginalDocument ||
+        window.BlogAdminUI.legacyContentToDocument(blogOriginalContent);
+    renderBlogEditorContent(contentDocument);
+    document.getElementById("blogPreview").classList.add("d-none");
+    updateBlogMetadataCounters();
+    setBlogImagePreview("blogFeaturedImage", "blogFeaturedImagePreview");
+    setBlogImagePreview("blogSocialImage", "blogSocialImagePreview");
+    document.getElementById("blogDashboard").classList.add("d-none");
     form.classList.remove("d-none");
     form.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function blogFormPayload(status = document.getElementById("blogStatus").value) {
+    const contentDocument = blogEditorDirty
+        ? blogEditorToDocument()
+        : blogOriginalDocument;
     return {
         slug: document.getElementById("blogSlug").value,
         title: document.getElementById("blogTitle").value,
         category: document.getElementById("blogCategory").value,
+        author: document.getElementById("blogAuthor").value,
+        tags: window.BlogAdminUI.parseTags(document.getElementById("blogTags").value),
         publishedAt: document.getElementById("blogPublishedAt").value,
         excerpt: document.getElementById("blogExcerpt").value,
-        content: document.getElementById("blogContent").value,
+        content: blogEditorDirty
+            ? window.BlogAdminUI.documentToPlainText(contentDocument)
+            : blogOriginalContent,
+        contentDocument,
         featuredImage: document.getElementById("blogFeaturedImage").value,
+        seoTitle: document.getElementById("blogSeoTitle").value,
+        seoDescription: document.getElementById("blogSeoDescription").value,
+        canonicalUrl: document.getElementById("blogCanonicalUrl").value,
+        socialTitle: document.getElementById("blogSocialTitle").value,
+        socialDescription: document.getElementById("blogSocialDescription").value,
+        socialImage: document.getElementById("blogSocialImage").value,
         status
     };
+}
+
+function blogPayloadFromPost(post, status) {
+    return {
+        slug: post.slug,
+        title: post.title,
+        excerpt: post.excerpt,
+        content: post.content || "",
+        contentDocument: post.content_document || undefined,
+        category: post.category,
+        author: post.author || "Raj Real Estate",
+        tags: Array.isArray(post.tags) ? post.tags : [],
+        featuredImage: post.featured_image,
+        publishedAt: post.published_at,
+        seoTitle: post.seo_title || "",
+        seoDescription: post.seo_description || "",
+        canonicalUrl: post.canonical_url || "",
+        socialTitle: post.social_title || "",
+        socialDescription: post.social_description || "",
+        socialImage: post.social_image || "",
+        status
+    };
+}
+
+function blogImageBlock(img) {
+    const src = img.getAttribute("src") || "";
+    if (!blogImagePathAllowed(src)) return null;
+    return { type: "image", src, alt: img.getAttribute("alt") || "" };
+}
+
+function captureBlogEditorSelection() {
+    const editor = document.getElementById("blogContentEditor");
+    const selection = window.getSelection();
+    if (selection?.rangeCount && editor.contains(selection.anchorNode)) {
+        blogEditorSelection = selection.getRangeAt(0).cloneRange();
+    }
+}
+
+function restoreBlogEditorSelection() {
+    const editor = document.getElementById("blogContentEditor");
+    if (!blogEditorSelection || !editor.contains(blogEditorSelection.startContainer)) {
+        blogEditorSelection = null;
+        return;
+    }
+    const selection = window.getSelection();
+    if (!selection) return;
+    selection.removeAllRanges();
+    selection.addRange(blogEditorSelection);
+}
+
+function insertBlogImage(src) {
+    if (!blogImagePathAllowed(src)) {
+        notify("The uploaded image returned an invalid site path.", true);
+        return;
+    }
+    const editor = document.getElementById("blogContentEditor");
+    const image = document.createElement("img");
+    image.src = src;
+    image.alt = "";
+    image.className = "blog-rich-image";
+    const block = document.createElement("p");
+    block.className = "blog-editor-image-block";
+    block.append(image);
+
+    editor.focus();
+    let anchor = blogEditorSelection?.startContainer;
+    if (anchor?.nodeType === Node.TEXT_NODE) anchor = anchor.parentElement;
+    while (anchor && anchor.parentElement !== editor && anchor !== editor) {
+        anchor = anchor.parentElement;
+    }
+    if (anchor && anchor.parentElement === editor) anchor.after(block);
+    else editor.append(block);
+
+    const range = document.createRange();
+    range.setStartAfter(block);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    blogEditorSelection = range.cloneRange();
+    blogEditorDirty = true;
+}
+
+function blogInlineContent(nodes, marks = [], href = "") {
+    const result = [];
+    nodes.forEach(node => {
+        if (node.nodeType === Node.TEXT_NODE) {
+            if (node.nodeValue) {
+                const text = { type: "text", text: node.nodeValue, marks: [...new Set(marks)] };
+                if (href) text.href = href;
+                result.push(text);
+            }
+            return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        const tag = node.tagName.toLowerCase();
+        if (tag === "img") return;
+        if (tag === "br") {
+            result.push({ type: "text", text: "\n", marks: [...new Set(marks)] });
+            return;
+        }
+        const nextMarks = [...marks];
+        if (["b", "strong"].includes(tag)) nextMarks.push("bold");
+        if (["i", "em"].includes(tag)) nextMarks.push("italic");
+        if (tag === "u") nextMarks.push("underline");
+        if (["s", "strike", "del"].includes(tag)) nextMarks.push("strike");
+        const nextHref = tag === "a" ? safeBlogHref(node.getAttribute("href")) : href;
+        result.push(...blogInlineContent(node.childNodes, nextMarks, nextHref));
+    });
+    return result;
+}
+
+function safeBlogHref(value) {
+    if (!value || /[\u0000-\u0020\\]/.test(value)) return "";
+    if (value.startsWith("/")) return value.startsWith("//") ? "" : value;
+    try {
+        const url = new URL(value);
+        return ["http:", "https:", "mailto:"].includes(url.protocol) &&
+            !url.username && !url.password ? value : "";
+    } catch {
+        return "";
+    }
+}
+
+function blogBlocksFromNodes(nodes) {
+    const blocks = [];
+    nodes.forEach(node => {
+        if (node.nodeType === Node.TEXT_NODE) {
+            if (node.nodeValue.trim()) {
+                blocks.push({
+                    type: "paragraph",
+                    children: [{ type: "text", text: node.nodeValue, marks: [] }]
+                });
+            }
+            return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        const tag = node.tagName.toLowerCase();
+        if (tag === "img") {
+            const image = blogImageBlock(node);
+            if (image) blocks.push(image);
+            return;
+        }
+        if (tag === "div") {
+            blocks.push(...blogBlocksFromNodes(node.childNodes));
+            return;
+        }
+        if (tag === "ul" || tag === "ol") {
+            const children = [...node.children]
+                .filter(item => item.tagName.toLowerCase() === "li")
+                .map(item => ({
+                    type: "listItem",
+                    children: blogInlineContent(item.childNodes)
+                }));
+            blocks.push({ type: "list", ordered: tag === "ol", children });
+            return;
+        }
+        if (tag === "p" && node.children.length === 1 &&
+            node.children[0].tagName.toLowerCase() === "img" &&
+            !node.textContent.trim()) {
+            const image = blogImageBlock(node.children[0]);
+            if (image) blocks.push(image);
+            return;
+        }
+        const children = blogInlineContent(node.childNodes);
+        if (tag === "h2" || tag === "h3") {
+            blocks.push({ type: "heading", level: Number(tag.slice(1)), children });
+        } else if (tag === "blockquote") {
+            blocks.push({ type: "blockquote", children });
+        } else {
+            blocks.push({ type: "paragraph", children });
+        }
+    });
+    return blocks;
+}
+
+function blogEditorToDocument() {
+    return {
+        type: "doc",
+        children: blogBlocksFromNodes(document.getElementById("blogContentEditor").childNodes)
+    };
+}
+
+function renderBlogInline(nodes, parent) {
+    (nodes || []).forEach(item => {
+        if (item.type !== "text") return;
+        let content = document.createTextNode(item.text || "");
+        (item.marks || []).forEach(mark => {
+            const tag = { bold: "strong", italic: "em", underline: "u", strike: "s" }[mark];
+            if (!tag) return;
+            const wrapper = document.createElement(tag);
+            wrapper.append(content);
+            content = wrapper;
+        });
+        if (item.href) {
+            const link = document.createElement("a");
+            link.href = safeBlogHref(item.href) || "#";
+            link.rel = "noopener noreferrer";
+            link.append(content);
+            content = link;
+        }
+        parent.append(content);
+    });
+}
+
+function renderBlogBlock(block) {
+    if (block.type === "image") {
+        if (!blogImagePathAllowed(block.src)) return null;
+        const image = document.createElement("img");
+        image.src = block.src;
+        image.alt = block.alt || "";
+        image.loading = "lazy";
+        image.className = "blog-rich-image";
+        return image;
+    }
+    if (block.type === "list") {
+        const list = document.createElement(block.ordered ? "ol" : "ul");
+        (block.children || []).forEach(item => {
+            const entry = document.createElement("li");
+            renderBlogInline(item.children, entry);
+            list.append(entry);
+        });
+        return list;
+    }
+    const tag = block.type === "heading"
+        ? (block.level === 3 ? "h3" : "h2")
+        : block.type === "blockquote" ? "blockquote" : "p";
+    const element = document.createElement(tag);
+    renderBlogInline(block.children, element);
+    return element;
+}
+
+function renderBlogEditorContent(contentDocument) {
+    const editor = document.getElementById("blogContentEditor");
+    const fragment = document.createDocumentFragment();
+    (contentDocument?.children || []).forEach(block => {
+        const element = renderBlogBlock(block);
+        if (element) fragment.append(element);
+    });
+    editor.replaceChildren(fragment);
+}
+
+function updateBlogMetadataCounters() {
+    const title = document.getElementById("blogSeoTitle");
+    const description = document.getElementById("blogSeoDescription");
+    document.getElementById("blogSeoTitleCount").textContent = title.value.length;
+    document.getElementById("blogSeoDescriptionCount").textContent = description.value.length;
+}
+
+function updateBlogPreview() {
+    const title = document.getElementById("blogTitle").value.trim();
+    const seoTitle = document.getElementById("blogSeoTitle").value.trim() || title;
+    const description = document.getElementById("blogSeoDescription").value.trim() ||
+        document.getElementById("blogExcerpt").value.trim();
+    const preview = document.getElementById("blogPreview");
+    document.getElementById("blogPreviewSeoTitle").textContent = seoTitle || "Article title";
+    document.getElementById("blogPreviewCanonical").textContent =
+        document.getElementById("blogCanonicalUrl").value.trim() ||
+        new URL(`/blog/${encodeURIComponent(document.getElementById("blogSlug").value)}`, window.location.origin).href;
+    document.getElementById("blogPreviewSeoDescription").textContent = description;
+    document.getElementById("blogPreviewSocialTitle").textContent =
+        document.getElementById("blogSocialTitle").value.trim() || seoTitle || "Article title";
+    document.getElementById("blogPreviewSocialDescription").textContent =
+        document.getElementById("blogSocialDescription").value.trim() || description;
+    document.getElementById("blogPreviewTitle").textContent = title;
+    document.getElementById("blogPreviewMeta").textContent =
+        `${document.getElementById("blogAuthor").value} · ${formatBlogDate(document.getElementById("blogPublishedAt").value)}`;
+    document.getElementById("blogPreviewExcerpt").textContent =
+        document.getElementById("blogExcerpt").value;
+    const featuredPath = document.getElementById("blogFeaturedImage").value.trim();
+    const featured = document.getElementById("blogPreviewFeaturedImage");
+    if (blogImagePathAllowed(featuredPath)) {
+        featured.src = featuredPath;
+        featured.classList.remove("d-none");
+    } else {
+        featured.removeAttribute("src");
+        featured.classList.add("d-none");
+    }
+    const socialPath = document.getElementById("blogSocialImage").value.trim() || featuredPath;
+    const socialImage = document.getElementById("blogPreviewSocialImage");
+    if (blogImagePathAllowed(socialPath)) {
+        socialImage.src = socialPath;
+        socialImage.classList.remove("d-none");
+    } else {
+        socialImage.removeAttribute("src");
+        socialImage.classList.add("d-none");
+    }
+    const body = document.getElementById("blogPreviewBody");
+    const fragment = document.createDocumentFragment();
+    blogEditorToDocument().children.forEach(block => {
+        const element = renderBlogBlock(block);
+        if (element) fragment.append(element);
+    });
+    body.replaceChildren(fragment);
+    preview.classList.remove("d-none");
+    preview.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function closeBlogEditor() {
+    document.getElementById("blogForm").classList.add("d-none");
+    document.getElementById("blogDashboard").classList.remove("d-none");
 }
 
 async function updateBlogStatus(post, button) {
@@ -552,16 +1078,7 @@ async function updateBlogStatus(post, button) {
     try {
         await request(`/admin/blog/${encodeURIComponent(post.slug)}`, {
             method: "PUT",
-            body: JSON.stringify({
-                slug: post.slug,
-                title: post.title,
-                excerpt: post.excerpt,
-                content: post.content,
-                category: post.category,
-                featuredImage: post.featured_image,
-                publishedAt: post.published_at,
-                status
-            })
+            body: JSON.stringify(blogPayloadFromPost(post, status))
         });
         notify(status === "published" ? "Post published." : "Post unpublished.");
         await Promise.all([loadBlogPosts(), loadDashboard()]);
@@ -578,15 +1095,45 @@ async function deleteBlogPost(post, button) {
     button.textContent = "Deleting...";
     try {
         await request(`/admin/blog/${encodeURIComponent(post.slug)}`, { method: "DELETE" });
+        blogState.selected.delete(post.slug);
         notify("Post deleted.");
-        if (document.getElementById("blogOriginalSlug").value === post.slug) {
-            document.getElementById("blogForm").classList.add("d-none");
-        }
         await Promise.all([loadBlogPosts(), loadDashboard()]);
     } catch (error) {
         notify(error.message, true);
     } finally {
         button.disabled = false;
+    }
+}
+
+async function performBlogBulkAction(action) {
+    const selected = blogState.posts.filter(post => blogState.selected.has(post.slug));
+    if (!selected.length) return;
+    if (action === "delete" &&
+        !window.confirm(`Permanently delete ${selected.length} selected post${selected.length === 1 ? "" : "s"}? This cannot be undone.`)) {
+        return;
+    }
+    const buttons = [...document.querySelectorAll("[data-blog-bulk-action]")];
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+        const results = await Promise.allSettled(selected.map(post => action === "delete"
+            ? request(`/admin/blog/${encodeURIComponent(post.slug)}`, { method: "DELETE" })
+            : request(`/admin/blog/${encodeURIComponent(post.slug)}`, {
+                method: "PUT",
+                body: JSON.stringify(blogPayloadFromPost(post, action))
+            })));
+        const succeeded = results.filter(result => result.status === "fulfilled").length;
+        const failures = results.filter(result => result.status === "rejected");
+        blogState.selected.clear();
+        if (failures.length) {
+            const reason = failures[0].reason?.message || "An unexpected error occurred.";
+            notify(`${succeeded} completed; ${failures.length} failed. ${reason}`, true);
+        } else {
+            const message = action === "delete" ? "Deleted" : action === "published" ? "Published" : "Unpublished";
+            notify(`${message} ${succeeded} post${succeeded === 1 ? "" : "s"}.`);
+        }
+        await Promise.all([loadBlogPosts(), loadDashboard()]);
+    } finally {
+        buttons.forEach(button => { button.disabled = blogState.selected.size === 0; });
     }
 }
 
@@ -823,29 +1370,38 @@ document.getElementById("newProjectButton").addEventListener("click", () => {
 
 document.getElementById("newBlogPostButton").addEventListener("click", () => fillBlogForm());
 document.getElementById("cancelBlogEditButton").addEventListener("click", () => {
-    document.getElementById("blogForm").classList.add("d-none");
+    closeBlogEditor();
 });
 document.getElementById("blogForm").addEventListener("submit", async event => {
     event.preventDefault();
+    if (!event.currentTarget.reportValidity()) return;
     const originalSlug = document.getElementById("blogOriginalSlug").value;
-    const button = document.getElementById("saveBlogPostButton");
-    button.disabled = true;
-    button.textContent = "Saving...";
+    const status = event.submitter?.dataset.blogSaveStatus ||
+        document.getElementById("blogStatusDisplay").value;
+    document.getElementById("blogStatus").value = status;
+    document.getElementById("blogStatusDisplay").value = status;
+    const payload = blogFormPayload(status);
+    if (!payload.content.trim()) {
+        notify("Add some article content before saving.", true);
+        document.getElementById("blogContentEditor").focus();
+        return;
+    }
+    const buttons = [...event.currentTarget.querySelectorAll('button[type="submit"]')];
+    buttons.forEach(button => { button.disabled = true; });
     try {
         await request(originalSlug
             ? `/admin/blog/${encodeURIComponent(originalSlug)}`
             : "/admin/blog", {
             method: originalSlug ? "PUT" : "POST",
-            body: JSON.stringify(blogFormPayload())
+            body: JSON.stringify(payload)
         });
-        document.getElementById("blogForm").classList.add("d-none");
-        notify("Post saved.");
+        closeBlogEditor();
+        notify(status === "published" ? "Post published." : "Draft saved.");
         await Promise.all([loadBlogPosts(), loadDashboard()]);
     } catch (error) {
         notify(error.message, true);
     } finally {
-        button.disabled = false;
-        button.textContent = "Save post";
+        buttons.forEach(button => { button.disabled = false; });
     }
 });
 
@@ -863,6 +1419,7 @@ document.getElementById("uploadBlogImageButton").addEventListener("click", async
         const replacePath = document.getElementById("blogReplaceImagePath").value.trim();
         const { image } = await uploadImage(file, replacePath);
         document.getElementById("blogFeaturedImage").value = image.url;
+        setBlogImagePreview("blogFeaturedImage", "blogFeaturedImagePreview");
         document.getElementById("blogUpload").value = "";
         notify("Featured image committed to GitHub. It will be served after the Pages deployment completes.");
     } catch (error) {
@@ -875,6 +1432,160 @@ document.getElementById("uploadBlogImageButton").addEventListener("click", async
 
 document.getElementById("deleteBlogImageButton").addEventListener("click", event => {
     deleteImage(document.getElementById("blogDeleteImagePath").value, event.currentTarget);
+});
+
+document.querySelectorAll("[data-blog-status]").forEach(button => {
+    button.addEventListener("click", () => {
+        blogState.status = button.dataset.blogStatus;
+        blogState.page = 1;
+        renderBlogPosts();
+    });
+});
+document.getElementById("blogSearch").addEventListener("input", event => {
+    blogState.query = event.target.value;
+    blogState.page = 1;
+    renderBlogPosts();
+});
+document.getElementById("blogCategoryFilter").addEventListener("change", event => {
+    blogState.category = event.target.value;
+    blogState.page = 1;
+    renderBlogPosts();
+});
+document.getElementById("blogAuthorFilter").addEventListener("change", event => {
+    blogState.author = event.target.value;
+    blogState.page = 1;
+    renderBlogPosts();
+});
+document.getElementById("blogSort").addEventListener("change", event => {
+    blogState.sort = event.target.value;
+    blogState.page = 1;
+    renderBlogPosts();
+});
+document.getElementById("blogPageSize").addEventListener("change", event => {
+    blogState.pageSize = Number(event.target.value);
+    blogState.page = 1;
+    renderBlogPosts();
+});
+document.getElementById("blogPrevious").addEventListener("click", () => {
+    blogState.page -= 1;
+    renderBlogPosts();
+});
+document.getElementById("blogNext").addEventListener("click", () => {
+    blogState.page += 1;
+    renderBlogPosts();
+});
+document.getElementById("blogSelectPage").addEventListener("change", event => {
+    const page = window.BlogAdminUI.paginatePosts(
+        getVisibleBlogPosts(),
+        blogState.page,
+        blogState.pageSize
+    );
+    page.items.forEach(post => {
+        if (event.target.checked) blogState.selected.add(post.slug);
+        else blogState.selected.delete(post.slug);
+    });
+    renderBlogPosts();
+});
+document.querySelectorAll("[data-blog-bulk-action]").forEach(button => {
+    button.addEventListener("click", () => performBlogBulkAction(button.dataset.blogBulkAction));
+});
+
+document.getElementById("blogTitle").addEventListener("input", event => {
+    if (!document.getElementById("blogOriginalSlug").value && !blogSlugWasEdited) {
+        document.getElementById("blogSlug").value =
+            window.BlogAdminUI.slugFromTitle(event.target.value);
+    }
+});
+document.getElementById("blogSlug").addEventListener("input", () => {
+    blogSlugWasEdited = true;
+});
+document.getElementById("blogStatusDisplay").addEventListener("change", event => {
+    document.getElementById("blogStatus").value = event.target.value;
+});
+
+const blogContentEditor = document.getElementById("blogContentEditor");
+blogContentEditor.addEventListener("input", () => { blogEditorDirty = true; });
+blogContentEditor.addEventListener("keyup", captureBlogEditorSelection);
+blogContentEditor.addEventListener("mouseup", captureBlogEditorSelection);
+blogContentEditor.addEventListener("paste", event => {
+    event.preventDefault();
+    const text = event.clipboardData?.getData("text/plain") || "";
+    document.execCommand("insertText", false, text);
+    blogEditorDirty = true;
+});
+blogContentEditor.addEventListener("drop", event => {
+    event.preventDefault();
+    const text = event.dataTransfer?.getData("text/plain") || "";
+    document.execCommand("insertText", false, text);
+    blogEditorDirty = true;
+});
+document.querySelectorAll("[data-blog-command]").forEach(button => {
+    button.addEventListener("mousedown", event => event.preventDefault());
+    button.addEventListener("click", () => {
+        restoreBlogEditorSelection();
+        blogContentEditor.focus();
+        document.execCommand(button.dataset.blogCommand, false, null);
+        blogEditorDirty = true;
+    });
+});
+document.getElementById("blogBlockFormat").addEventListener("change", event => {
+    restoreBlogEditorSelection();
+    blogContentEditor.focus();
+    document.execCommand("formatBlock", false, event.target.value);
+    blogEditorDirty = true;
+});
+document.getElementById("blogBlockFormat").addEventListener("mousedown", captureBlogEditorSelection);
+document.getElementById("blogAddLinkButton").addEventListener("mousedown", event => {
+    event.preventDefault();
+    captureBlogEditorSelection();
+});
+document.getElementById("blogAddLinkButton").addEventListener("click", () => {
+    restoreBlogEditorSelection();
+    const value = window.prompt("Enter a safe link URL (https, http, mailto, or a site path):");
+    if (value === null) return;
+    const href = safeBlogHref(value.trim());
+    if (!href) {
+        notify("Use a safe http, https, mailto, or site-relative URL.", true);
+        return;
+    }
+    blogContentEditor.focus();
+    document.execCommand("createLink", false, href);
+    blogEditorDirty = true;
+});
+document.getElementById("blogInsertImageButton").addEventListener("mousedown", event => {
+    event.preventDefault();
+    captureBlogEditorSelection();
+});
+document.getElementById("blogInsertImageButton").addEventListener("click", () => {
+    captureBlogEditorSelection();
+    document.getElementById("blogInlineUpload").click();
+});
+document.getElementById("blogInlineUpload").addEventListener("change", async event => {
+    const file = event.target.files[0];
+    if (!file) return;
+    event.target.disabled = true;
+    try {
+        const { image } = await uploadImage(file, "");
+        insertBlogImage(image.url);
+        notify("Article image uploaded and inserted.");
+    } catch (error) {
+        notify(error.message, true);
+    } finally {
+        event.target.value = "";
+        event.target.disabled = false;
+    }
+});
+document.getElementById("blogPreviewButton").addEventListener("click", updateBlogPreview);
+document.getElementById("closeBlogPreviewButton").addEventListener("click", () => {
+    document.getElementById("blogPreview").classList.add("d-none");
+});
+document.getElementById("blogSeoTitle").addEventListener("input", updateBlogMetadataCounters);
+document.getElementById("blogSeoDescription").addEventListener("input", updateBlogMetadataCounters);
+document.getElementById("blogFeaturedImage").addEventListener("input", () => {
+    setBlogImagePreview("blogFeaturedImage", "blogFeaturedImagePreview");
+});
+document.getElementById("blogSocialImage").addEventListener("input", () => {
+    setBlogImagePreview("blogSocialImage", "blogSocialImagePreview");
 });
 
 document.getElementById("projectName").addEventListener("input", event => {
