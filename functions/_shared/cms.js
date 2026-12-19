@@ -31,6 +31,17 @@ const PUBLIC_SETTING_KEYS = [
     "email",
     "businessHours"
 ];
+const DYNAMIC_PAGE_BLOCK_TYPES = new Set([
+    "hero", "heading-text", "rich-text", "image-text", "full-width-image",
+    "gallery", "two-column", "three-column", "features", "statistics",
+    "cta", "buttons", "project-cards", "testimonials", "faq",
+    "inquiry-form", "location-map", "custom-html"
+]);
+const RESERVED_DYNAMIC_PATHS = new Set([
+    "admin", "api", "blog", "projects", "images", "css", "js", "uploads",
+    "about", "career", "contact", "privacypolicy", "why-us", "projects.html",
+    "index", "404"
+]);
 
 export class ValidationError extends Error {}
 
@@ -76,6 +87,108 @@ function validSlug(value, label, maxLength) {
         throw new ValidationError(`${label} can contain lowercase letters, numbers, and hyphens.`);
     }
     return slug;
+}
+
+function sanitizeCustomHtml(value) {
+    if (typeof value !== "string") return "";
+    let html = value
+        .replace(/<(script|style|iframe|object|embed|svg|math|link|meta|base)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+        .replace(/<(script|style|iframe|object|embed|svg|math|link|meta|base)\b[^>]*\/?>/gi, "")
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/\s(?:on[a-z][a-z0-9_-]*)\s*=\s*(?:["'][^"']*["']|[^\s>]+)/gi, "")
+        .replace(/(?:javascript|vbscript)\s*:/gi, "");
+    const allowed = new Set([
+        "a", "b", "blockquote", "br", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6",
+        "i", "img", "li", "ol", "p", "span", "strong", "table", "tbody", "td", "th",
+        "thead", "tr", "u", "ul"
+    ]);
+    html = html.replace(/<\/?([a-z0-9]+)([^>]*)>/gi, (match, tagName, attributes) => {
+        const tag = tagName.toLowerCase();
+        if (!allowed.has(tag)) return "";
+        if (/^<\//.test(match)) return `</${tag}>`;
+        let safeAttributes = "";
+        for (const attribute of attributes.matchAll(/([a-z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi)) {
+            const name = attribute[1].toLowerCase();
+            const value = attribute[2] ?? attribute[3] ?? attribute[4] ?? "";
+            if (name === "style" || name.startsWith("on")) continue;
+            if (["href", "src"].includes(name) &&
+                !/^(https?:|mailto:|tel:|\/(?!\/)|#)/i.test(value.trim()) ||
+                /javascript\s*:/i.test(value)) continue;
+            if (["href", "src", "alt", "title", "target", "rel"].includes(name)) {
+                if (name === "target" && !["_blank", "_self"].includes(value)) continue;
+                safeAttributes += ` ${name}="${value.replace(/"/g, "&quot;").replace(/</g, "&lt;")}"`;
+            }
+        }
+        return `<${tag}${safeAttributes}>`;
+    });
+    return html.slice(0, 30000);
+}
+
+function validateAppearance(appearance) {
+    if (!appearance || typeof appearance !== "object" || Array.isArray(appearance)) return {};
+    const result = {};
+    if (["left", "center", "right"].includes(appearance.align)) result.align = appearance.align;
+    if (typeof appearance.background === "string") {
+        const background = appearance.background.trim().slice(0, 100);
+        if (/^(#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\([^)]{0,80}\)|transparent)$/i.test(background)) {
+            result.background = background;
+        }
+    }
+    if (typeof appearance.spacing === "string") {
+        const spacing = appearance.spacing.trim().slice(0, 20);
+        if (/^(?:0|(?:\d+(?:\.\d+)?)(?:px|rem|em|%))$/i.test(spacing)) result.spacing = spacing;
+    }
+    return result;
+}
+
+function validateDynamicPage(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+        throw new ValidationError("Page details are required.");
+    }
+    const slug = validSlug(body.slug, "Page URL", 160);
+    if (RESERVED_DYNAMIC_PATHS.has(slug)) {
+        throw new ValidationError("That URL is reserved by the website.");
+    }
+    const status = body.status || "draft";
+    if (!["draft", "published"].includes(status)) {
+        throw new ValidationError("Choose draft or published status.");
+    }
+    if (!Array.isArray(body.sections) || body.sections.length > 100) {
+        throw new ValidationError("Sections must be a list containing no more than 100 items.");
+    }
+    const sections = body.sections.map((section, index) => {
+        if (!section || typeof section !== "object" || Array.isArray(section)) {
+            throw new ValidationError(`Section ${index + 1} is invalid.`);
+        }
+        const type = text(section.type, `Section ${index + 1} type`, 40, { required: true });
+        if (!DYNAMIC_PAGE_BLOCK_TYPES.has(type)) {
+            throw new ValidationError(`Section ${index + 1} has an unsupported block type.`);
+        }
+        const data = section.data && typeof section.data === "object" && !Array.isArray(section.data)
+            ? section.data : {};
+        const appearance = validateAppearance(section.appearance);
+        if (["custom-html", "rich-text"].includes(type) && typeof data.html === "string") {
+            data.html = sanitizeCustomHtml(data.html);
+        }
+        return { id: text(section.id || "", "Section id", 80), type, data, appearance };
+    });
+    const canonicalUrl = text(body.canonicalUrl || "", "Canonical URL", 500);
+    if (canonicalUrl && !/^(?:https?:\/\/|\/(?!\/))[^\s]*$/i.test(canonicalUrl)) {
+        throw new ValidationError("Canonical URL must be an absolute HTTP(S) URL or a site-relative URL.");
+    }
+    return {
+        title: text(body.title, "Title", 180, { required: true }),
+        slug,
+        sections,
+        featuredImage: validImagePath(body.featuredImage || "", "Featured image"),
+        status,
+        seoTitle: text(body.seoTitle || "", "SEO title", 200),
+        metaDescription: text(body.metaDescription || "", "Meta description", 320),
+        canonicalUrl,
+        socialTitle: text(body.socialTitle || "", "Social title", 200),
+        socialDescription: text(body.socialDescription || "", "Social description", 320),
+        socialImage: validImagePath(body.socialImage || "", "Social image")
+    };
 }
 
 async function readJson(request) {
@@ -238,6 +351,16 @@ function blogFromRow(row) {
     return row
         ? { ...row, featured_image: normalizeImagePath(row.featured_image) }
         : row;
+}
+
+function dynamicPageFromRow(row) {
+    if (!row) return null;
+    return {
+        ...row,
+        sections: JSON.parse(row.sections_json || "[]"),
+        featured_image: normalizeImagePath(row.featured_image),
+        social_image: normalizeImagePath(row.social_image)
+    };
 }
 
 function validateBlogPost(body) {
@@ -888,6 +1011,24 @@ async function handlePublicApi(request, url, env, segments) {
                 ? json({ page: pageFromRow(row) })
                 : json({ error: "Page not found." }, 404);
         }
+        if (segments[1] === "dynamic-pages" && segments.length === 2) {
+            const { results = [] } = await env.DB.prepare(`
+                SELECT id, title, slug, seo_title, meta_description, canonical_url,
+                       social_title, social_description, social_image, published_at
+                FROM cms_dynamic_pages WHERE status = 'published'
+                ORDER BY published_at DESC, title COLLATE NOCASE ASC
+            `).all();
+            return json({ pages: results });
+        }
+        if (segments[1] === "dynamic-pages" && segments.length === 3) {
+            const row = await env.DB.prepare(`
+                SELECT id, title, slug, sections_json, featured_image, status, seo_title,
+                       meta_description, canonical_url, social_title, social_description,
+                       social_image, published_at
+                FROM cms_dynamic_pages WHERE slug = ? AND status = 'published'
+            `).bind(segments[2]).first();
+            return row ? json({ page: dynamicPageFromRow(row) }) : json({ error: "Page not found." }, 404);
+        }
         if (segments[1] === "settings" && segments.length === 2) {
             const placeholders = PUBLIC_SETTING_KEYS.map(() => "?").join(", ");
             const { results = [] } = await env.DB.prepare(
@@ -916,8 +1057,126 @@ async function handlePublicApi(request, url, env, segments) {
     return null;
 }
 
-async function handleAdminApi(request, url, env, segments) {
+async function handleAdminApi(request, url, env, segments, admin) {
     const method = request.method;
+    if (segments.length === 2 && segments[1] === "dynamic-pages" && method === "GET") {
+        const { results = [] } = await env.DB.prepare(`
+            SELECT id, title, slug, sections_json, featured_image, status, seo_title,
+                   meta_description, canonical_url, social_title, social_description,
+                   social_image, created_at, updated_at, published_at, created_by, updated_by
+            FROM cms_dynamic_pages ORDER BY updated_at DESC, title COLLATE NOCASE ASC
+        `).all();
+        return json({ pages: results.map(dynamicPageFromRow) });
+    }
+    if (segments.length === 2 && segments[1] === "dynamic-pages" && method === "POST") {
+        const page = validateDynamicPage(await readJson(request));
+        if (await env.DB.prepare("SELECT 1 FROM cms_dynamic_pages WHERE slug = ?")
+            .bind(page.slug).first()) {
+            return json({ error: "That page URL is already in use." }, 409);
+        }
+        const now = new Date().toISOString();
+        const publishedAt = page.status === "published" ? now : null;
+        const result = await env.DB.prepare(`
+            INSERT INTO cms_dynamic_pages (
+                title, slug, sections_json, featured_image, status, seo_title, meta_description,
+                canonical_url, social_title, social_description, social_image, created_at,
+                updated_at, published_at, created_by, updated_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).bind(
+            page.title, page.slug, JSON.stringify(page.sections), page.featuredImage, page.status,
+            page.seoTitle, page.metaDescription, page.canonicalUrl, page.socialTitle,
+            page.socialDescription, page.socialImage, now, now, publishedAt, admin.id, admin.id
+        ).run();
+        const row = await env.DB.prepare("SELECT * FROM cms_dynamic_pages WHERE id = ?")
+            .bind(result.meta.last_row_id).first();
+        return json({ page: dynamicPageFromRow(row) }, 201);
+    }
+    if (segments.length === 3 && segments[1] === "dynamic-pages" && method === "GET") {
+        const row = await env.DB.prepare("SELECT * FROM cms_dynamic_pages WHERE id = ?")
+            .bind(Number(segments[2])).first();
+        return row ? json({ page: dynamicPageFromRow(row) }) : json({ error: "Page not found." }, 404);
+    }
+    if (segments.length === 3 && segments[1] === "dynamic-pages" &&
+        ["PUT", "DELETE"].includes(method)) {
+        const id = Number(segments[2]);
+        if (!Number.isSafeInteger(id) || id < 1) return json({ error: "Invalid page id." }, 400);
+        if (method === "DELETE") {
+            const result = await env.DB.prepare("DELETE FROM cms_dynamic_pages WHERE id = ?").bind(id).run();
+            return result.meta.changes
+                ? new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
+                : json({ error: "Page not found." }, 404);
+        }
+        const existing = await env.DB.prepare("SELECT id, slug FROM cms_dynamic_pages WHERE id = ?").bind(id).first();
+        if (!existing) return json({ error: "Page not found." }, 404);
+        const page = validateDynamicPage(await readJson(request));
+        if (await env.DB.prepare("SELECT 1 FROM cms_dynamic_pages WHERE slug = ? AND id != ?")
+            .bind(page.slug, id).first()) {
+            return json({ error: "That page URL is already in use." }, 409);
+        }
+        const now = new Date().toISOString();
+        const publishedAt = page.status === "published"
+            ? (await env.DB.prepare("SELECT published_at FROM cms_dynamic_pages WHERE id = ?").bind(id).first())?.published_at || now
+            : null;
+        await env.DB.prepare(`
+            UPDATE cms_dynamic_pages SET title = ?, slug = ?, sections_json = ?, featured_image = ?,
+                status = ?, seo_title = ?, meta_description = ?, canonical_url = ?, social_title = ?,
+                social_description = ?, social_image = ?, updated_at = ?, published_at = ?, updated_by = ?
+            WHERE id = ?
+        `).bind(
+            page.title, page.slug, JSON.stringify(page.sections), page.featuredImage, page.status,
+            page.seoTitle, page.metaDescription, page.canonicalUrl, page.socialTitle,
+            page.socialDescription, page.socialImage, now, publishedAt, admin.id, id
+        ).run();
+        const row = await env.DB.prepare("SELECT * FROM cms_dynamic_pages WHERE id = ?").bind(id).first();
+        return json({ page: dynamicPageFromRow(row) });
+    }
+    if (segments.length === 4 && segments[1] === "dynamic-pages" &&
+        ["publish", "unpublish", "duplicate", "preview"].includes(segments[3]) &&
+        (method === "POST" || (segments[3] === "preview" && method === "GET"))) {
+        const id = Number(segments[2]);
+        const existing = await env.DB.prepare("SELECT * FROM cms_dynamic_pages WHERE id = ?").bind(id).first();
+        if (!existing) return json({ error: "Page not found." }, 404);
+        if (segments[3] === "preview") {
+            return json({ page: dynamicPageFromRow(existing) });
+        }
+        if (segments[3] === "duplicate") {
+            let copySlug = `${existing.slug}-copy`;
+            let suffix = 2;
+            while (await env.DB.prepare("SELECT 1 FROM cms_dynamic_pages WHERE slug = ?").bind(copySlug).first()) {
+                copySlug = `${existing.slug}-copy-${suffix}`;
+                suffix += 1;
+            }
+            const now = new Date().toISOString();
+            const result = await env.DB.prepare(`
+                INSERT INTO cms_dynamic_pages (
+                    title, slug, sections_json, featured_image, status, seo_title, meta_description,
+                    canonical_url, social_title, social_description, social_image, created_at,
+                    updated_at, published_at, created_by, updated_by
+                ) VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+            `).bind(
+                `${existing.title} (Copy)`, copySlug, existing.sections_json, existing.featured_image,
+                existing.seo_title, existing.meta_description, existing.canonical_url,
+                existing.social_title, existing.social_description, existing.social_image,
+                now, now, admin.id, admin.id
+            ).run();
+            const row = await env.DB.prepare("SELECT * FROM cms_dynamic_pages WHERE id = ?").bind(result.meta.last_row_id).first();
+            return json({ page: dynamicPageFromRow(row) }, 201);
+        }
+        const now = new Date().toISOString();
+        if (segments[3] === "publish") {
+            await env.DB.prepare(`
+                UPDATE cms_dynamic_pages SET status = 'published', published_at = COALESCE(published_at, ?),
+                    updated_at = ?, updated_by = ? WHERE id = ?
+            `).bind(now, now, admin.id, id).run();
+        } else {
+            await env.DB.prepare(`
+                UPDATE cms_dynamic_pages SET status = 'draft', published_at = NULL,
+                    updated_at = ?, updated_by = ? WHERE id = ?
+            `).bind(now, admin.id, id).run();
+        }
+        const row = await env.DB.prepare("SELECT * FROM cms_dynamic_pages WHERE id = ?").bind(id).first();
+        return json({ page: dynamicPageFromRow(row) });
+    }
     if (segments.length === 2 && segments[1] === "summary" && method === "GET") {
         return summary(env);
     }
@@ -1174,7 +1433,8 @@ export async function handleCmsRequest(request, env) {
         if (!sameOrigin(request) && !["GET", "HEAD"].includes(request.method)) {
             return json({ error: "A same-origin request is required." }, 403);
         }
-        if (!await authenticate(request, env)) {
+        const admin = await authenticate(request, env);
+        if (!admin) {
             const token = cookieValue(request, SESSION_COOKIE);
             return json(
                 { error: "Authentication required." },
@@ -1182,7 +1442,7 @@ export async function handleCmsRequest(request, env) {
                 token ? { "Set-Cookie": cookie("", 0) } : {}
             );
         }
-        const adminResponse = await handleAdminApi(request, url, env, segments);
+        const adminResponse = await handleAdminApi(request, url, env, segments, admin);
         return adminResponse || json({ error: "CMS endpoint not found." }, 404);
     } catch (error) {
         if (error instanceof ValidationError) return json({ error: error.message }, 400);

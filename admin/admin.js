@@ -128,12 +128,13 @@ function setView(name) {
         careers: "Career applications",
         projects: "Projects",
         blog: "Blog posts",
+        "dynamic-pages": "Pages",
         pages: "Page SEO",
         settings: "Contact settings"
     }[name];
     const pageHeading = document.getElementById("pageHeading");
     pageHeading.textContent = heading;
-    pageHeading.hidden = ["inquiries", "careers", "projects", "blog", "pages", "settings"].includes(name);
+    pageHeading.hidden = ["inquiries", "careers", "projects", "blog", "dynamic-pages", "pages", "settings"].includes(name);
     document.getElementById("sidebar").classList.remove("open");
 
     if (name === "dashboard") loadDashboard();

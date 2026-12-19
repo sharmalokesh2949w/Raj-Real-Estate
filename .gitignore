@@ -14,3 +14,6 @@ customer-uploads/
 *.db
 *.db-*
 npm-debug.log*
+dist/
+.wrangler/
+.pages-build-manifest.json

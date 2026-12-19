@@ -38,6 +38,7 @@
                 <button class="nav-link" type="button" data-view="careers"><i class="bi bi-person-workspace"></i> Careers</button>
                 <button class="nav-link" type="button" data-view="projects"><i class="bi bi-buildings"></i> Projects</button>
                 <button class="nav-link" type="button" data-view="blog"><i class="bi bi-journal-text"></i> Blog</button>
+                <button class="nav-link" type="button" data-view="dynamic-pages"><i class="bi bi-layout-text-window"></i> Pages</button>
                 <button class="nav-link" type="button" data-view="pages"><i class="bi bi-file-earmark-text"></i> Page SEO</button>
                 <button class="nav-link" type="button" data-view="settings"><i class="bi bi-gear"></i> Contact settings</button>
             </nav>
@@ -225,6 +226,60 @@
                 </form>
             </section>
 
+            <section id="view-dynamic-pages" class="view-section d-none">
+                <div class="page-intro">
+                    <div><p class="eyebrow">PAGE BUILDER</p><h2 class="h3">Pages</h2><p class="text-secondary mb-0">Create and publish dynamic website pages.</p></div>
+                    <button id="addDynamicPageButton" class="btn btn-primary" type="button"><i class="bi bi-plus-lg"></i> Add Page</button>
+                </div>
+                <div class="panel">
+                    <div class="toolbar">
+                        <label class="search-control"><i class="bi bi-search"></i><input id="dynamicPageSearch" type="search" class="form-control" placeholder="Search pages" aria-label="Search pages"></label>
+                        <select id="dynamicPageStatusFilter" class="form-select status-select"><option value="all">All statuses</option><option value="draft">Draft</option><option value="published">Published</option></select>
+                        <select id="dynamicPageSort" class="form-select status-select" aria-label="Sort pages"><option value="updated">Recently updated</option><option value="title">Title</option></select>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table align-middle mb-0"><thead><tr><th></th><th>Page</th><th>URL slug</th><th>Status</th><th>Updated</th><th></th></tr></thead>
+                        <tbody id="dynamicPageRows"><tr><td colspan="6" class="empty-state">Loading pages...</td></tr></tbody></table>
+                    </div>
+                </div>
+                <div id="dynamicSectionLibrary" class="panel mt-4 d-none">
+                    <div class="d-flex justify-content-between align-items-center mb-3"><div><p class="eyebrow mb-1">SECTION LIBRARY</p><h3 class="h5 mb-0">Add a section</h3></div><button id="closeDynamicSectionLibrary" class="btn-close" type="button" aria-label="Close"></button></div>
+                    <div id="dynamicSectionLibraryList" class="dynamic-section-library"></div>
+                </div>
+                <form id="dynamicPageEditor" class="panel mt-4 d-none">
+                    <input id="dynamicPageId" type="hidden">
+                    <div class="panel-heading"><div><p class="eyebrow mb-1">PAGE CONTENT</p><h3 id="dynamicPageEditorHeading" class="h5 mb-0">New page</h3></div></div>
+                    <div class="row g-3">
+                        <div class="col-md-8"><label class="form-label" for="dynamicPageTitle">Page title</label><input id="dynamicPageTitle" class="form-control" maxlength="180" required></div>
+                        <div class="col-md-4"><label class="form-label" for="dynamicPageSlug">URL slug</label><input id="dynamicPageSlug" class="form-control" maxlength="160" required></div>
+                        <div class="col-md-6"><label class="form-label" for="dynamicPageStatus">Publishing status</label><select id="dynamicPageStatus" class="form-select"><option value="draft">Draft</option><option value="published">Published</option></select></div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="dynamicFeaturedImage">Featured image</label>
+                            <div class="input-group"><input id="dynamicFeaturedImage" class="form-control" maxlength="500"><button id="chooseDynamicFeaturedImage" class="btn btn-outline-secondary" type="button">Upload</button></div>
+                            <input id="dynamicFeaturedImageFile" class="d-none" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+                        </div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-4 mb-2"><h4 class="h5 mb-0">Sections</h4><button id="addDynamicBlockButton" class="btn btn-outline-primary btn-sm" type="button"><i class="bi bi-plus-lg"></i> Add block</button></div>
+                    <div id="dynamicPageBlocks" class="dynamic-page-blocks"></div>
+                    <div class="panel-heading mt-4"><div><p class="eyebrow mb-1">SEO & SOCIAL</p><h4 class="h5 mb-0">Metadata</h4></div></div>
+                    <div class="row g-3 mt-1">
+                        <div class="col-md-6"><label class="form-label" for="dynamicSeoTitle">SEO title</label><input id="dynamicSeoTitle" class="form-control" maxlength="200"></div>
+                        <div class="col-md-6"><label class="form-label" for="dynamicCanonicalUrl">Canonical URL</label><input id="dynamicCanonicalUrl" class="form-control" maxlength="500"></div>
+                        <div class="col-12"><label class="form-label" for="dynamicMetaDescription">Meta description</label><textarea id="dynamicMetaDescription" class="form-control" rows="2" maxlength="320"></textarea></div>
+                        <div class="col-md-6"><label class="form-label" for="dynamicSocialTitle">Social title</label><input id="dynamicSocialTitle" class="form-control" maxlength="200"></div>
+                        <div class="col-md-6"><label class="form-label" for="dynamicSocialImage">Social image</label><input id="dynamicSocialImage" class="form-control" maxlength="500"></div>
+                        <div class="col-12"><label class="form-label" for="dynamicSocialDescription">Social description</label><textarea id="dynamicSocialDescription" class="form-control" rows="2" maxlength="320"></textarea></div>
+                    </div>
+                    <div class="form-actions">
+                        <button id="cancelDynamicPageButton" class="btn btn-outline-secondary" type="button">Cancel</button>
+                        <button id="dynamicPreviewButton" class="btn btn-outline-secondary" type="button">Preview</button>
+                        <button id="dynamicSaveDraftButton" class="btn btn-outline-primary" type="button">Save Draft</button>
+                        <button id="dynamicPublishButton" class="btn btn-primary" type="button">Save and Publish</button>
+                        <button class="btn btn-primary d-none" type="submit">Save page</button>
+                    </div>
+                </form>
+            </section>
+
             <section id="view-settings" class="view-section d-none">
                 <div class="page-intro"><div><p class="eyebrow">SHARED WEBSITE CONTENT</p><h2 class="h3">Contact settings</h2><p class="text-secondary mb-0">These values are reused in the site footer and contact links.</p></div></div>
                 <form id="settingsForm" class="panel settings-form">
@@ -302,5 +357,6 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script src="/admin/admin.js"></script>
+    <script src="/admin/pages-admin.js"></script>
 </body>
 </html>

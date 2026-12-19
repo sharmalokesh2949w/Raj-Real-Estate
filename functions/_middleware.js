@@ -74,7 +74,9 @@ export async function onRequest(context) {
     } catch (error) {
         console.error(
             "CMS page publication check failed:",
-            error instanceof Error ? error.name : "UnknownError"
+            error instanceof Error
+                ? { name: error.name, message: error.message, stack: error.stack }
+                : { name: "UnknownError", message: String(error) }
         );
         return new Response("Page publication status is temporarily unavailable.", {
             status: 503,

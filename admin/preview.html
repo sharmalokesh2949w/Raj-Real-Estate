@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Page preview</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <style>
+        body { background: #eef1f4; }
+        .preview-toolbar { position: sticky; top: 0; z-index: 10; background: #fff; border-bottom: 1px solid #ddd; }
+        #previewFrame { width: 1280px; min-height: 800px; margin: 24px auto; background: #fff; border: 1px solid #ccc; }
+        #previewFrame.mobile { width: 390px; }
+        #previewFrame iframe { width: 100%; height: 800px; border: 0; }
+    </style>
+</head>
+<body>
+    <div class="preview-toolbar p-2 d-flex gap-2 align-items-center">
+        <strong class="me-auto">Secure draft preview</strong>
+        <button class="btn btn-sm btn-outline-secondary" type="button" data-width="1280">Desktop</button>
+        <button class="btn btn-sm btn-outline-secondary" type="button" data-width="390">Mobile</button>
+    </div>
+    <div id="previewFrame"></div>
+    <script>
+        const id = new URLSearchParams(location.search).get("id");
+        const unsaved = new URLSearchParams(location.search).get("unsaved") === "1";
+        const previewKey = id ? `rre-page-preview-${id}` : "rre-page-preview-new";
+        const frame = document.getElementById("previewFrame");
+        async function load() {
+            let page = null;
+            if (unsaved) {
+                try { page = JSON.parse(sessionStorage.getItem(previewKey) || "null"); } catch { page = null; }
+            }
+            if (!page && id) {
+                const response = await fetch(`/api/cms/admin/dynamic-pages/${encodeURIComponent(id)}/preview`, {
+                    credentials: "same-origin"
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) { frame.textContent = data.error || "Preview unavailable."; return; }
+                page = data.page;
+            }
+            if (!page) { frame.textContent = "Missing page preview."; return; }
+            const sections = page.sections || [];
+            const normalizedSections = sections.map(section => ({
+                ...section,
+                data: section.data || {}
+            }));
+            const previewHtml = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex,nofollow"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css"><link rel="stylesheet" href="/css/custom.css"></head><body><main class="container py-4">${normalizedSections.map(section => {
+                const data = section.data || {};
+                const title = escapeHtml(data.title || data.heading || "");
+                const text = escapeHtml(data.text || data.description || data.subtitle || "");
+                if (section.type === "hero") return `<section class="text-center py-5"><h1>${title}</h1><p>${text}</p>${data.buttonText ? `<a class="btn btn-primary" href="${escapeHtml(data.buttonUrl || "#")}">${escapeHtml(data.buttonText)}</a>` : ""}</section>`;
+                if (section.type === "faq") return `<section><h2>${title}</h2>${(data.items || []).map(item => `<details><summary>${escapeHtml(item.question || "")}</summary><p>${escapeHtml(item.answer || "")}</p></details>`).join("")}</section>`;
+                if (section.type === "image-text") return `<section><h2>${title}</h2><p>${text}</p>${data.image ? `<img class="img-fluid" src="${escapeHtml(data.image)}" alt="${escapeHtml(data.alt || "")}">` : ""}</section>`;
+                return `<section><h2>${title}</h2>${text ? `<p>${text}</p>` : ""}${data.html ? data.html : ""}</section>`;
+            }).join("")}</main></body></html>`;
+            const blob = new Blob([previewHtml], { type: "text/html" });
+            frame.innerHTML = '<iframe title="Page preview"></iframe>';
+            frame.querySelector("iframe").src = URL.createObjectURL(blob);
+        }
+        function escapeHtml(value) {
+            return String(value ?? "").replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+        }
+        document.querySelectorAll("[data-width]").forEach(button => button.addEventListener("click", () => {
+            frame.style.width = `${button.dataset.width}px`;
+        }));
+        load();
+    </script>
+</body>
+</html>

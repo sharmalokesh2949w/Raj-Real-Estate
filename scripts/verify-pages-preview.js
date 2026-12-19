@@ -535,14 +535,19 @@ function stopPreviewProcessTree(processId) {
         "-NonInteractive",
         "-Command",
         script
-    ], { encoding: "utf8", windowsHide: true, maxBuffer: 1024 * 1024 });
+    ], {
+        encoding: "utf8",
+        windowsHide: true,
+        maxBuffer: 1024 * 1024,
+        timeout: 10000
+    });
     if (result.error || result.status !== 0) {
         const remaining = spawnSync("powershell.exe", [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
             `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq ${Number(processId)} } | Select-Object -ExpandProperty ProcessId`
-        ], { encoding: "utf8", windowsHide: true });
+        ], { encoding: "utf8", windowsHide: true, timeout: 5000 });
         if (remaining.stdout?.trim()) {
             console.error("The local Pages preview process is still running.");
         }
@@ -634,7 +639,7 @@ async function main() {
     if (runError) throw runError;
 }
 
-main().catch(error => {
+main().then(() => process.exit(0)).catch(error => {
     console.error(error.message);
-    process.exitCode = 1;
+    process.exit(1);
 });

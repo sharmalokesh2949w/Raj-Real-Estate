@@ -104,6 +104,10 @@ function createD1({ migrate = true } = {}) {
             path.join(root, "migrations/0002_career_applications.sql"),
             "utf8"
         ));
+        database.exec(fs.readFileSync(
+            path.join(root, "migrations/0003_dynamic_pages.sql"),
+            "utf8"
+        ));
     }
 
     const binding = {
@@ -751,4 +755,135 @@ test("GitHub upload rejects unsupported or mismatched extensions and reports API
     );
     assert.doesNotMatch(JSON.stringify(failure), /synthetic-preview-token/);
     assert.equal(calls, 1);
+});
+
+test("dynamic pages support draft persistence, publish, unpublish, duplicate and delete", async () => {
+    const { cms } = loadCms();
+    const ready = createD1();
+    addAdmin(ready.database);
+    const env = { DB: ready.binding };
+    const signedIn = await login(cms, env);
+    assert.equal(signedIn.response.status, 200);
+
+    const create = await cms.handleCmsRequest(jsonRequest("/api/cms/admin/dynamic-pages", {
+        method: "POST",
+        cookie: signedIn.cookie,
+        body: {
+            title: "About Us",
+            slug: "about-us",
+            status: "draft",
+            sections: [{
+                id: "hero-1",
+                type: "hero",
+                data: { title: "About Raj Real Estate", text: "Trusted property guidance" },
+                appearance: { align: "center" }
+            }],
+            seoTitle: "About Us | Raj Real Estate",
+            metaDescription: "About Raj Real Estate"
+        }
+    }), env);
+    assert.equal(create.status, 201);
+    const created = (await create.json()).page;
+    assert.equal(created.slug, "about-us");
+    assert.equal(created.sections.length, 1);
+
+    const draftPublic = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/public/dynamic-pages/about-us"),
+        env
+    );
+    assert.equal(draftPublic.status, 404);
+
+    const edit = await cms.handleCmsRequest(jsonRequest(`/api/cms/admin/dynamic-pages/${created.id}`, {
+        method: "PUT",
+        cookie: signedIn.cookie,
+        body: {
+            title: "About Raj Real Estate",
+            slug: "about-us",
+            status: "draft",
+            sections: [{
+                id: "hero-1",
+                type: "hero",
+                data: { title: "About Raj Real Estate", text: "Updated trusted property guidance" },
+                appearance: { align: "center" }
+            }],
+            seoTitle: "About Raj Real Estate",
+            metaDescription: "Updated about page"
+        }
+    }), env);
+    assert.equal(edit.status, 200);
+    assert.equal((await edit.json()).page.sections[0].data.text, "Updated trusted property guidance");
+
+    const publish = await cms.handleCmsRequest(jsonRequest(
+        `/api/cms/admin/dynamic-pages/${created.id}/publish`,
+        { method: "POST", cookie: signedIn.cookie, body: {} }
+    ), env);
+    assert.equal(publish.status, 200);
+
+    const publicPage = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/public/dynamic-pages/about-us"),
+        env
+    );
+    assert.equal(publicPage.status, 200);
+    assert.equal((await publicPage.json()).page.title, "About Raj Real Estate");
+
+    const unpublish = await cms.handleCmsRequest(jsonRequest(
+        `/api/cms/admin/dynamic-pages/${created.id}/unpublish`,
+        { method: "POST", cookie: signedIn.cookie, body: {} }
+    ), env);
+    assert.equal(unpublish.status, 200);
+
+    const unpublishedPublic = await cms.handleCmsRequest(
+        jsonRequest("/api/cms/public/dynamic-pages/about-us"),
+        env
+    );
+    assert.equal(unpublishedPublic.status, 404);
+
+    const duplicate = await cms.handleCmsRequest(jsonRequest(
+        `/api/cms/admin/dynamic-pages/${created.id}/duplicate`,
+        { method: "POST", cookie: signedIn.cookie, body: {} }
+    ), env);
+    assert.equal(duplicate.status, 201);
+    const copied = (await duplicate.json()).page;
+    assert.notEqual(copied.slug, created.slug);
+
+    const remove = await cms.handleCmsRequest(jsonRequest(
+        `/api/cms/admin/dynamic-pages/${copied.id}`,
+        { method: "DELETE", cookie: signedIn.cookie }
+    ), env);
+    assert.equal(remove.status, 204);
+});
+
+test("dynamic pages reject unsafe HTML, URLs and CSS appearance", async () => {
+    const { cms } = loadCms();
+    const ready = createD1();
+    addAdmin(ready.database);
+    const env = { DB: ready.binding };
+    const signedIn = await login(cms, env);
+
+    const create = await cms.handleCmsRequest(jsonRequest("/api/cms/admin/dynamic-pages", {
+        method: "POST",
+        cookie: signedIn.cookie,
+        body: {
+            title: "Sanitized Page",
+            slug: "sanitized-page",
+            status: "draft",
+            sections: [{
+                type: "rich-text",
+                data: {
+                    html: '<img src="/images/logo.png" onerror="alert(1)"><script>alert(1)</script><p onclick="alert(2)">Safe text</p><a href="javascript:alert(3)">bad link</a>'
+                },
+                appearance: {
+                    align: "center",
+                    background: "url(javascript:alert(1))",
+                    spacing: "calc(999px)"
+                }
+            }]
+        }
+    }), env);
+    assert.equal(create.status, 201);
+    const page = (await create.json()).page;
+    assert.doesNotMatch(page.sections[0].data.html, /script|onerror|onclick|javascript\s*:/i);
+    assert.equal(page.sections[0].appearance.background, undefined);
+    assert.equal(page.sections[0].appearance.spacing, undefined);
+    assert.equal(page.sections[0].appearance.align, "center");
 });

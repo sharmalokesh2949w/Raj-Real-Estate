@@ -216,7 +216,7 @@ test("serves clean page routes and permanently redirects legacy HTML URLs", asyn
             }
         }
         const nav = html.slice(navStart, navEnd);
-        const labels = ["Home", "About Us", "Projects", "Navi Mumbai", "Jaipur", "Why Us", "Blog"];
+        const labels = ["Home", "About Us", "Projects", "Why Us", "Blog"];
         let previousIndex = -1;
         for (const label of labels) {
             const index = nav.indexOf(`>${label}</a>`);

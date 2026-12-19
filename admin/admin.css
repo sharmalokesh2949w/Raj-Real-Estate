@@ -9,6 +9,46 @@
 
 * { box-sizing: border-box; }
 
+.dynamic-page-block {
+    margin-bottom: 1rem;
+    background: #fff;
+}
+
+.dynamic-page-block textarea {
+    font-family: Consolas, Monaco, monospace;
+    font-size: .85rem;
+}
+
+.dynamic-section-library {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: .75rem;
+}
+
+.dynamic-section-choice {
+    min-height: 92px;
+    border: 1px solid var(--cms-border);
+    border-radius: 10px;
+    background: #fff;
+    padding: .85rem;
+}
+
+.dynamic-section-choice:hover,
+.dynamic-section-choice:focus {
+    border-color: var(--cms-gold);
+    box-shadow: 0 0 0 3px rgba(182, 144, 50, .12);
+}
+
+.dynamic-section-choice strong,
+.dynamic-section-choice small {
+    display: block;
+}
+
+.dynamic-section-choice small {
+    color: var(--cms-muted);
+    margin-top: .35rem;
+}
+
 body {
     margin: 0;
     color: var(--cms-ink);
