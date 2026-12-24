@@ -1,3 +1,1 @@
-/projects/ajmer /projects?city=ajmer 301
-/projects/mumbai /projects/navi-mumbai 301
-/projects/villasinmumbai /projects/navi-mumbai?city=villasinmumbai 301
+# Old project addresses are handled in functions/_shared/site.js, and new ones in the CMS under Redirects.

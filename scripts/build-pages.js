@@ -4,65 +4,19 @@ const path = require("node:path");
 const root = path.resolve(__dirname, "..");
 const outputDirectory = path.join(root, "dist");
 const manifestPath = path.join(root, ".pages-build-manifest.json");
-const rootFiles = [
-    "index.html",
-    "about.html",
-    "why-us.html",
-    "projects.html",
-    "career.html",
-    "contact.html",
-    "blog.html",
-    "blog-post.html",
-    "privacypolicy.html",
-    "404.html",
-    "CNAME",
-    "_redirects",
-    "_headers",
-    "robots.txt",
-    "sitemap.xml",
-    "site.webmanifest"
-];
-const requiredDirectories = ["admin", "css", "images", "projects", "Propertys"];
-const requiredFiles = [
-    "index.html",
-    "about.html",
-    "why-us.html",
-    "projects.html",
-    "career.html",
-    "contact.html",
-    "blog.html",
-    "blog-post.html",
-    "privacypolicy.html",
-    "404.html",
-    "CNAME",
-    "_redirects",
-    "admin/index.html",
-    "admin/admin.css",
-    "admin/admin.js",
-    "css/custom.css",
-    "images/logo.png",
-    "images/favicon.jpg",
-    "cms/project-template.html",
-    "Propertys/index.html",
-    "projects/aerocrystal.html",
-    "projects/happy-aerocity.html",
-    "projects/heritage.html",
-    "projects/navimumbai.html",
-    "projects/neelkanth-nagar.html",
-    "projects/riyasat-bliss.html",
-    "projects/riyasat-ecopark.html",
-    "projects/riyasat-montera.html",
-    "projects/riyasat-paradise-ii.html",
-    "projects/riyasat-royalcrest.html",
-    "projects/riyasatsankalpvilla.html",
-    "projects/the-riyasat-sankalp.html"
-];
+const rootFiles = ["404.html", "busy.html", "CNAME", "_redirects", "_headers", "_routes.json", "site.webmanifest"];
+// The first website's pages stay in the repository for reference and are not published.
+const retiredRootPages = ["index.html", "about.html", "why-us.html", "projects.html", "career.html", "contact.html", "blog.html", "blog-post.html", "privacypolicy.html"];
+const requiredDirectories = ["admin", "css", "images", "js", "fonts"];
+const requiredFiles = ["404.html", "busy.html", "CNAME", "_redirects", "_headers", "_routes.json", "admin/index.html", "admin/admin.css", "admin/cms.css",
+    "admin/admin.js", "css/site.css", "js/app.js", "fonts/marcellus.woff2", "fonts/hanken.woff2", "images/logo.png", "images/favicon.jpg", "files/bhumija-sunrise-brochure.pdf"];
+const onlyFiles = { css: new Set(["site.css"]), js: new Set(["app.js"]) };
 const publicDirectories = {
     css: new Set([".css"]),
     js: new Set([".js"]),
+    fonts: new Set([".woff2"]),
+    files: new Set([".pdf"]),
     images: new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico"]),
-    projects: new Set([".html"]),
-    Propertys: new Set([".html", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]),
     admin: new Set([".html", ".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]),
     uploads: new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"])
 };
@@ -100,6 +54,8 @@ function copyDirectory(relativeDirectory, stageDirectory, allowedExtensions) {
         }
         if (entry.isDirectory()) {
             copyDirectory(relativePath, stageDirectory, allowedExtensions);
+        } else if (onlyFiles[relativeDirectory] && !onlyFiles[relativeDirectory].has(entry.name)) {
+            continue;
         } else if (entry.isFile() && !entry.name.startsWith(".")) {
             if (!allowedExtensions.has(path.extname(entry.name).toLowerCase())) {
                 throw new Error(`Unsupported file in the public asset tree: ${relativePath}`);
@@ -130,7 +86,7 @@ function validateRequiredPublicInputs() {
     }
 
     const allowedRootPages = new Set(
-        rootFiles.filter(relativePath => path.extname(relativePath).toLowerCase() === ".html")
+        [...retiredRootPages, ...rootFiles.filter(relativePath => path.extname(relativePath).toLowerCase() === ".html")]
     );
     for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
         if (entry.isFile() &&
@@ -187,7 +143,6 @@ function buildPages() {
             const sourcePath = path.join(root, relativePath);
             if (fs.existsSync(sourcePath)) copyFile(relativePath, stageDirectory);
         }
-        copyFile("cms/project-template.html", stageDirectory);
         for (const [relativeDirectory, extensions] of Object.entries(publicDirectories)) {
             copyDirectory(relativeDirectory, stageDirectory, extensions);
         }
@@ -249,4 +204,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { buildPages, publicDirectories, rootFiles };
+module.exports = { buildPages, onlyFiles, publicDirectories, rootFiles };

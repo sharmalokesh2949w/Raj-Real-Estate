@@ -1,1043 +1,288 @@
-const API_ROOT = "/api/cms";
-const state = {
-    admin: null,
-    projectPage: 1,
-    projectPages: 1,
-    searchTimer: null,
-    inquiryPage: 1,
-    inquiryPages: 1,
-    inquirySearchTimer: null,
-    careerPage: 1,
-    careerPages: 1,
-    careerSearchTimer: null
+// Raj Real Estate CMS and CRM. Every screen reads from and saves to /api/cms/admin.
+(() => {
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const app = $("#app"), dlg = $("#dlg"); let me = null, D = null, dirty = false, saver = null, cats = [], links = [], openItem = -1, seq = 0;
+const STAGES = [["new", "New"], ["contacted", "Contacted"], ["qualified", "Qualified"], ["visit", "Site Visit Scheduled"], ["negotiation", "Negotiation"], ["converted", "Converted"], ["lost", "Lost"]];
+const stageName = k => STAGES.find(s => s[0] === k)?.[1] || (k === "closed_old" ? "Closed (old)" : k);
+const nice = d => { if (!d) return ""; const x = new Date(d.length === 10 ? d + "T00:00:00" : d); return Number.isNaN(+x) ? d : x.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) + (d.length > 10 ? ", " + x.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : ""); };
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const slugify = t => String(t).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+let tt; const toast = (t, bad) => { const e = $("#toast"); e.textContent = t; e.hidden = false; e.classList.toggle("bad", !!bad); clearTimeout(tt); tt = setTimeout(() => { e.hidden = true; }, bad ? 7000 : 3800); };
+async function api(path, method = "GET", body) {
+    let r; try { r = await fetch("/api/cms/" + path, { method, headers: body && !(body instanceof FormData) ? { "Content-Type": "application/json" } : {}, body: body instanceof FormData ? body : body && JSON.stringify(body) }); } catch { throw new Error("No connection. Your changes are still on this screen. Try again."); }
+    if (r.status === 401 && !path.startsWith("auth")) { me = null; dirty = false; login("Please sign in again."); throw Object.assign(new Error("Please sign in again."), { quiet: true }); }
+    const data = r.headers.get("content-type")?.includes("json") ? await r.json() : null;
+    if (!r.ok) { if (data?.mustChangePassword) { passwordScreen(); throw Object.assign(new Error(data.error), { quiet: true }); } throw Object.assign(new Error(data?.error || "Something went wrong. Please try again."), { missing: data?.missing }); }
+    return data;
+}
+const A = (p, m, b) => api("admin/" + p, m, b);
+const can = (...r) => r.includes(me?.role);
+const ask = (title, html, wide) => { dlg.classList.toggle("wide", !!wide); $(".in", dlg).innerHTML = `<div class="dtop"><h2>${title}</h2><button class="x" data-a="close" aria-label="Close">×</button></div>${html}`; if (!dlg.open) dlg.showModal(); };
+const sure = (title, text, yes) => new Promise(ok => { ask(title, `<p>${text}</p><div class="mini"><button class="btn dark" id="yes">${yes}</button><button class="btn line" data-a="close">Cancel</button></div>`); $("#yes").onclick = () => { ok(true); dlg.close(); }; dlg.addEventListener("close", () => ok(false), { once: true }); });
+
+/* ---------- small form language: every field names the place in D that it edits ---------- */
+const at = path => path.split(".").reduce((o, k) => o?.[k], D);
+const put = (path, v) => { const k = path.split("."), z = k.pop(); let o = D; for (const x of k) o = o[x] ??= {}; o[z] = v; mark(); };
+const mark = (v = true) => { dirty = v; const e = $("#dirty"); if (e) e.textContent = v ? "Not saved yet" : ""; };
+const opts = (list, v) => list.map(x => { const [k, t] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(k)}"${String(k) === String(v ?? "") ? " selected" : ""}>${esc(t)}</option>`; }).join("");
+const LIST = { lines: [v => (v || []).join("\n"), t => t.split("\n").map(x => x.trim()).filter(Boolean)], pairs: [v => (v || []).map(x => x.join(" | ")).join("\n"), t => t.split("\n").filter(x => x.includes("|")).map(x => { const i = x.indexOf("|"); return [x.slice(0, i).trim(), x.slice(i + 1).trim()]; })],
+    near: [v => (v || []).map(x => x.join(" | ")).join("\n"), t => t.split("\n").map(x => x.split("|")).filter(x => parseFloat(x[1]) > 0).map(x => [x[0].trim(), parseFloat(x[1])])], plots: [v => (v || []).map(x => `${x[0]} × ${x[1]}`).join("\n"), t => t.split("\n").map(x => x.split(/[×x*]/i).map(parseFloat)).filter(x => x[0] > 0 && x[1] > 0).map(([w, d]) => [w, d, Math.round(w * d * 119.599) / 100])] };
+function fld(label, path, o = {}) {
+    const id = "f" + ++seq, v = o.list ? LIST[o.list][0](at(path)) : at(path), a = `id="${id}" data-b="${path}"${o.list ? ` data-list="${o.list}"` : ""}${o.re ? " data-re" : ""} ${o.attr || ""}`;
+    return `<div${o.full ? ' class="full"' : ""}><label for="${id}">${label}</label>${o.opts ? `<select ${a}>${opts(o.opts, v)}</select>` : o.area ? `<textarea ${a} placeholder="${esc(o.ph || "")}" rows="${o.rows || 3}">${esc(v)}</textarea>` : `<input ${a} type="${o.type || "text"}" placeholder="${esc(o.ph || "")}" value="${esc(v)}">`}${o.note ? `<p class="note" style="margin:4px 0 0">${o.note}</p>` : ""}</div>`;
+}
+const chk = (label, path, o = {}) => `<label class="sw"><input type="checkbox" data-b="${path}"${o.re ? " data-re" : ""}${at(path) ? " checked" : ""}> ${label}</label>`;
+const thumbOf = src => /^\/images\/[^/]+\/[^/]+\.webp$/.test(src || "") && !src.includes("/hero/") ? src.replace(/\.webp$/, "-s.webp") : src;
+const img = (src, alt = "") => src ? `<img src="${esc(thumbOf(src))}" alt="${esc(alt)}" loading="lazy">` : '<div class="none"></div>';
+const picBox = (label, path, o = {}) => `<div class="full"><span style="font-weight:600;font-size:15px">${label}</span><div class="pickimg" style="margin-top:6px">${o.pdf ? `<span>${at(path) ? `<a href="${esc(at(path))}" target="_blank" rel="noopener">Open file</a>` : "No file"}</span>` : img(at(path))}<div class="mini"><button type="button" class="btn line" data-a="pick" data-p="${path}" data-type="${o.pdf ? "pdf" : "image"}">Choose</button>${at(path) ? `<button type="button" class="btn line" data-a="unpick" data-p="${path}">Remove</button>` : ""}</div></div></div>`;
+const refOpts = v => { const l = links.map(x => [x.href, `${({ project: "Project", post: "Article", page: "Page" })[x.kind]}: ${x.title}${x.live ? "" : " (not live)"}`]); if (v && !l.some(x => x[0] === v)) l.push([v, links.some(x => x.href.startsWith("cms:")) && v.startsWith("cms:") ? "A page that is no longer available" : v]); return [["", "Choose a page"], ...l]; };
+const linkFld = (label, path) => fld(label, path, { opts: refOpts(at(path)) });
+const cityNames = () => cats.filter(c => c.kind === "project").map(c => c.name);
+async function base(needLinks) { const j = [A("categories").then(r => { cats = r.categories; })]; if (needLinks) j.push(A("links").then(r => { links = r.links; })); await Promise.all(j); }
+const savebar = (back, title, right) => `<div class="savebar ctop">${back ? `<a class="text-link" href="#${back[0]}">${back[1]}</a>` : ""}<h1 style="font-size:28px">${title}</h1><span id="dirty" class="dirty" role="status"></span>${right}</div>`;
+
+/* ---------- frame ---------- */
+const NAV = [["", "Dashboard", "all"], ["Customers"], ["leads", "Enquiries", "sales"], ["careers", "Career applications", "owner"], ["Website"], ["projects", "Projects", "content"], ["posts", "Blog", "content"], ["pages", "Pages", "content"], ["home", "Homepage", "content"], ["videos", "Videos", "content"], ["faqs", "FAQs", "content"], ["testimonials", "Testimonials", "content"], ["menus", "Menus and footer", "content"], ["popup", "Popup and announcement", "content"], ["media", "Media library", "content"], ["categories", "Categories", "content"], ["Settings"], ["settings", "Website settings", "owner"], ["seo", "SEO and redirects", "owner"], ["users", "Team", "owner"], ["activity", "Activity log", "owner"]];
+const allowed = r => r === "all" || (r === "sales" ? can("owner", "sales") : r === "content" ? can("owner", "editor") : can("owner"));
+function frame(cur, html) {
+    const nav = NAV.filter((n, i) => n.length === 1 ? NAV.slice(i + 1).findIndex(x => x.length === 1) !== 0 && NAV.slice(i + 1, NAV.findIndex((x, k) => k > i && x.length === 1) < 0 ? undefined : NAV.findIndex((x, k) => k > i && x.length === 1)).some(x => allowed(x[2])) : allowed(n[2]));
+    app.innerHTML = `<div class="cms"><nav class="cnav" aria-label="CMS"><strong>Raj Real Estate</strong>${nav.map(n => n.length === 1 ? `<h2>${n[0]}</h2>` : `<a href="#${n[0]}"${cur === n[0] ? ' aria-current="page"' : ""}>${n[1]}</a>`).join("")}<h2>${esc(me.name || me.email)}</h2><a href="/" target="_blank" rel="noopener">View website</a><button data-a="mypassword">Change password</button><button class="out" data-a="logout">Sign out</button></nav><main class="cmain" tabindex="-1">${html}</main></div>`;
+}
+const loading = cur => frame(cur, '<p class="wait" role="status">Loading…</p>');
+function login(note = "") {
+    app.innerHTML = `<form class="login stackf" id="login"><img src="/images/logo.png" alt="Raj Real Estate"><h1>Sign in</h1>${note ? `<p class="note" style="margin:0">${esc(note)}</p>` : ""}<div><label for="l-e">Email</label><input id="l-e" type="email" autocomplete="username" required></div><div><label for="l-p">Password</label><input id="l-p" type="password" autocomplete="current-password" required></div><p class="err" id="l-m" role="alert" hidden></p><button class="btn dark">Sign in</button></form>`;
+    $("#login").onsubmit = async e => { e.preventDefault(); const b = $("button", e.target); b.disabled = true; try { await api("auth/login", "POST", { email: $("#l-e").value, password: $("#l-p").value }); await start(); } catch (x) { const m = $("#l-m"); if (m) { m.hidden = false; m.textContent = x.message; } } b.disabled = false; };
+}
+function passwordScreen() {
+    app.innerHTML = `<form class="login stackf" id="pw"><h1>Choose a new password</h1><p class="note" style="margin:0">Use at least 12 characters. A short sentence works well.</p><input type="email" autocomplete="username" value="${esc(me?.email)}" hidden><div><label for="p-c">Current password</label><input id="p-c" type="password" autocomplete="current-password" required></div><div><label for="p-n">New password</label><input id="p-n" type="password" autocomplete="new-password" minlength="12" required></div><div><label for="p-r">New password again</label><input id="p-r" type="password" autocomplete="new-password" required></div><p class="err" id="p-m" role="alert" hidden></p><button class="btn dark">Save password</button></form>`;
+    $("#pw").onsubmit = async e => { e.preventDefault(); const m = $("#p-m"), no = t => { m.hidden = false; m.textContent = t; }; if ($("#p-n").value !== $("#p-r").value) return no("The two new passwords are not the same."); try { await A("password", "POST", { current: $("#p-c").value, next: $("#p-n").value }); await start(); toast("Password changed."); } catch (x) { no(x.message); } };
+}
+async function start() { me = (await A("me")).user; if (me.mustChangePassword) return passwordScreen(); await route(); }
+
+/* ---------- dashboard ---------- */
+const V = {};
+const st = s => ({ published: ["ok", "Published"], draft: ["warn", "Draft"], scheduled: ["warn", "Scheduled"], archived: ["", "Archived"] })[s] || ["", s];
+const tag = s => `<span class="tag ${st(s)[0]}">${st(s)[1]}</span>`;
+V[""] = async () => {
+    const d = await A("summary"), n = k => d.stages?.[k] || 0, total = Object.values(d.stages || {}).reduce((a, b) => a + b, 0), max = Math.max(1, ...(d.sources || []).map(x => x.n)), hold = (d.projects || []).filter(p => p.status !== "published"), noseo = (d.projects || []).filter(p => p.status === "published" && !p.seo).length, drafts = k => (d[k] || []).filter(x => x.status !== "published").length;
+    frame("", `<div class="ctop"><h1>Dashboard</h1>${can("owner", "editor") ? '<button class="btn" data-a="newpost">Write an article</button>' : ""}</div>${d.stages ? `<div class="nums" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">${[["All enquiries", total, ""], ...STAGES.map(s => [s[1], n(s[0]), s[0]]), ...(n("closed_old") ? [["Closed (old)", n("closed_old"), "closed_old"]] : [])].map(x => `<a href="#leads${x[2] ? "?stage=" + x[2] : ""}"><b>${x[1]}</b><span>${x[0]}</span></a>`).join("")}</div>` : ""}<div class="c2">${d.stages ? `<div><div class="panel"><h2>Latest enquiries</h2>${d.latest.length ? `<table class="rows stack"><tbody>${d.latest.map(l => `<tr><td data-l="Name"><a href="#lead-${l.id}">${esc(l.name)}</a></td><td data-l="Project">${esc(l.project_name || "Not sure yet")}</td><td data-l="Stage">${stageName(l.lead_stage)}</td><td data-l="Received">${nice(l.submitted_at)}</td></tr>`).join("")}</tbody></table>` : "<p>No enquiries yet.</p>"}</div><div class="panel"><h2>Follow-ups</h2>${d.due.length ? `<table class="rows stack"><tbody>${d.due.map(l => `<tr><td data-l="Date"><span class="tag ${l.follow_up_on <= today() ? "bad" : ""}">${nice(l.follow_up_on)}</span></td><td data-l="Name"><a href="#lead-${l.id}">${esc(l.name)}</a></td><td data-l="Stage">${stageName(l.lead_stage)}</td></tr>`).join("")}</tbody></table>` : "<p>No follow-ups are set. Open an enquiry to add one.</p>"}</div></div>` : ""}
+<div>${d.sources?.length ? `<div class="panel"><h2>Where enquiries come from</h2>${d.sources.map(s => `<div class="hb"><span>${esc(s.k)}</span><i style="width:${s.n / max * 100}%"></i><b>${s.n}</b></div>`).join("")}</div>` : ""}${d.projects ? `<div class="panel"><h2>Needs your attention</h2><ul class="todo">${hold.map(p => `<li>${esc(p.name)} is not live${p.hold ? " and is on hold" : ""}. <a href="#project-${p.slug}">See why</a></li>`).join("")}${drafts("posts") ? `<li>${drafts("posts")} articles are not published. <a href="#posts">Open the blog</a></li>` : ""}${drafts("pages") ? `<li>${drafts("pages")} pages are drafts. <a href="#pages">Open pages</a></li>` : ""}${noseo ? `<li>${noseo} live projects have no search description. <a href="#projects">Open projects</a></li>` : ""}${d.mediaNoAlt ? `<li>${d.mediaNoAlt} pictures have no alt text. <a href="#media">Open media</a></li>` : ""}</ul></div>` : ""}${d.activity ? `<div class="panel"><h2>Recent activity</h2>${d.activity.map(a => `<div class="hist"><p>${esc(a.action)} ${esc(a.subject)}</p><span class="who">${esc(a.author)}, ${nice(a.created_at)}</span></div>`).join("") || "<p>Nothing yet.</p>"}</div>` : ""}</div></div>`);
 };
-const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById("projectModal"));
 
-function notify(message, error = false) {
-    const element = document.getElementById("notification");
-    element.textContent = message;
-    element.classList.toggle("error", error);
-    element.classList.remove("d-none");
-    window.clearTimeout(notify.timeout);
-    notify.timeout = window.setTimeout(() => element.classList.add("d-none"), 5000);
+/* ---------- enquiries ---------- */
+let LF = {}; const lq = o => new URLSearchParams(Object.entries({ ...LF, ...o }).filter(x => x[1] && x[0] !== "view")).toString();
+V.leads = async (id, params) => {
+    if (params) LF = { view: LF.view, ...Object.fromEntries(new URLSearchParams(params)) };
+    const [d, pr] = await Promise.all([A("leads?" + lq({})), A("projects"), base()]), sel = (k, l, o) => `<select data-lf="${k}" aria-label="${l}">${opts([["", l + ": all"], ...o], LF[k])}</select>`, who = l => esc(l.project_name || (l.location ? "Anywhere in " + l.location : "Not sure yet"));
+    const rep = l => l.same_phone > 1 ? '<span class="tag warn">Repeat number</span>' : "", src = l => esc(l.utm_source ? l.utm_source + (l.utm_campaign ? " / " + l.utm_campaign : "") : l.source_form);
+    const stages = d.leads.some(l => l.lead_stage === "closed_old") ? [...STAGES, ["closed_old", "Closed (old)"]] : STAGES;
+    frame("leads", `<div class="ctop"><h1>Enquiries</h1><div class="seg"><button data-a="lview" data-v="list" aria-pressed="${LF.view !== "board"}">List</button><button data-a="lview" data-v="board" aria-pressed="${LF.view === "board"}">Board</button></div>${can("owner") ? '<button class="btn line" data-a="export">Export CSV</button>' : ""}</div><div class="filters"><input type="search" data-lf="q" aria-label="Search" placeholder="Name, phone, email or project" value="${esc(LF.q)}">${sel("stage", "Stage", [...STAGES, ["closed_old", "Closed (old)"]])}${sel("project", "Project", pr.projects.map(p => [p.slug, p.name]))}${sel("city", "City", cityNames())}${sel("source", "Source", d.sources)}${sel("who", "Assigned to", [["none", "Nobody"], ...d.team.map(t => [t.id, t.name])])}${sel("sort", "Sort", [["old", "Oldest first"], ["name", "Name"], ["follow", "Follow-up date"]]).replace("Sort: all", "Newest first")}<label style="font-weight:400">From <input type="date" data-lf="from" value="${esc(LF.from)}" style="width:auto;margin:0"></label><label style="font-weight:400">To <input type="date" data-lf="to" value="${esc(LF.to)}" style="width:auto;margin:0"></label><button class="btn line" data-a="lclear">Clear</button></div><p class="note" style="margin:0 0 12px">${d.total} ${d.total === 1 ? "enquiry" : "enquiries"}</p>${!d.leads.length ? '<div class="panel"><p>No enquiries match. Clear the filters to see them all.</p></div>' : LF.view === "board" ? `<div class="board" tabindex="0">${stages.map(([k, t]) => { const x = d.leads.filter(l => l.lead_stage === k); return `<section class="col"><h2>${t}<span>${x.length}</span></h2>${x.map(l => `<a class="lcard" href="#lead-${l.id}"><b>${esc(l.name)}</b>${who(l)}<span>${src(l)}</span>${l.assignee ? `<span>${esc(l.assignee)}</span>` : ""}${l.follow_up_on ? `<span>Follow up ${nice(l.follow_up_on)}</span>` : ""}${rep(l)}</a>`).join("")}</section>`; }).join("")}</div>` : `<div class="panel"><table class="rows stack"><thead><tr><th>Name</th><th>Phone</th><th>Project</th><th>Source</th><th>Stage</th><th>Assigned to</th><th>Received</th></tr></thead><tbody>${d.leads.map(l => `<tr><td data-l="Name"><a href="#lead-${l.id}">${esc(l.name)}</a></td><td data-l="Phone">${esc(l.phone)} ${rep(l)}</td><td data-l="Project">${who(l)}</td><td data-l="Source">${src(l)}</td><td data-l="Stage">${stageName(l.lead_stage)}</td><td data-l="Assigned">${esc(l.assignee) || "Nobody"}</td><td data-l="Received">${nice(l.submitted_at)}</td></tr>`).join("")}</tbody></table></div>`}${d.pages > 1 ? `<div class="pager"><button class="btn line" data-a="lpage" data-v="${d.page - 1}"${d.page < 2 ? " disabled" : ""}>Previous</button><span>Page ${d.page} of ${d.pages}</span><button class="btn line" data-a="lpage" data-v="${d.page + 1}"${d.page >= d.pages ? " disabled" : ""}>Next</button></div>` : ""}`);
+};
+V.lead = async id => {
+    const { lead: l, events, same, team } = await A("leads/" + id), dg = l.phone.replace(/\D/g, ""), num = dg.length === 10 ? "91" + dg : dg, row = (k, v) => v ? `<tr><td>${k}</td><td>${v}</td></tr>` : "";
+    frame("leads", `<div class="ctop"><a class="text-link" href="#leads" style="margin-right:auto">All enquiries</a><a class="btn line" href="tel:+${num}">Call</a><a class="btn wab" href="https://wa.me/${num}" target="_blank" rel="noopener">WhatsApp</a></div><h1>${esc(l.name)}</h1><p class="sample" style="margin-top:6px">${esc(l.phone)}. Received ${nice(l.submitted_at)}.</p>${l.lead_stage === "closed_old" ? '<div class="hold" style="margin-bottom:14px"><p>This was closed in the old system, which did not record the outcome. Choose Converted or Lost if you know it.</p></div>' : ""}<div class="seg stages" role="group" aria-label="Stage">${STAGES.map(s => `<button data-a="stage" data-id="${l.id}" data-v="${s[0]}" aria-pressed="${s[0] === l.lead_stage}">${s[1]}</button>`).join("")}</div>
+<div class="c2" style="margin-top:18px"><div><div class="panel"><h2>Follow up</h2><div class="form"><div><label for="ld-f">Next follow-up</label><input type="date" id="ld-f" value="${esc(l.follow_up_on)}"></div><div><label for="ld-o">Assigned to</label><select id="ld-o">${opts([["", "Nobody"], ...team.map(t => [t.id, t.name])], l.assigned_to)}</select></div><div class="full"><label for="ld-n">Add a note</label><textarea id="ld-n" placeholder="What did they say?"></textarea></div><div class="full mini"><button class="btn dark" data-a="savelead" data-id="${l.id}">Save</button>${l.follow_up_on ? `<button class="btn line" data-a="fdone" data-id="${l.id}">Mark follow-up done</button>` : ""}</div></div></div><div class="panel"><h2>History</h2>${events.map(e => `<div class="hist"><p class="pre">${esc(e.body)}</p><span class="who">${esc(e.author)}, ${nice(e.created_at)}</span></div>`).join("")}<div class="hist"><p>Enquiry received from ${esc(l.source_form)}.</p><span class="who">${nice(l.submitted_at)}</span></div></div></div>
+<div><div class="panel"><h2>Enquiry</h2><table class="spec"><tbody>${row("Project", esc(l.project_name || "Not sure yet"))}${row("Location", esc(l.location))}${row("Budget", esc(l.budget))}${row("Email", l.email && `<a href="mailto:${esc(l.email)}">${esc(l.email)}</a>`)}${row("Message", l.message && `<span class="pre">${esc(l.message)}</span>`)}${row("Form", esc(l.source_form))}${row("Sent from", esc(l.source_page))}${row("First page visited", esc(l.landing_page))}${row("First visit", l.first_visit_at && nice(l.first_visit_at))}${row("Came from", esc(l.referrer))}${row("Campaign", esc([l.utm_source, l.utm_medium, l.utm_campaign, l.utm_term, l.utm_content].filter(Boolean).join(" / ")))}${row("Click ID", esc(l.click_id))}${row("Consent", l.consent_at ? `${nice(l.consent_at)}: “${esc(l.consent_text)}”` : "Not recorded")}${row("Email alert", l.notify_status && esc({ sent: "Sent", not_configured: "Email is not set up yet" }[l.notify_status] || "Could not be sent. The enquiry is safe here."))}</tbody></table></div>${same.length ? `<div class="panel"><h2>Same phone number</h2>${same.map(x => `<p><a href="#lead-${x.id}">${esc(x.name)}</a>, ${esc(x.project_name || "no project")}, ${stageName(x.lead_stage)}, ${nice(x.submitted_at)}</p>`).join("")}<p class="note">Repeat numbers are flagged and never merged by themselves.</p></div>` : ""}</div></div>`);
+};
+V.careers = async () => { const { applications: l } = await A("careers"); frame("careers", `<div class="ctop"><h1>Career applications</h1></div>${l.length ? l.map(a => `<div class="panel"><h2>${esc(a.name)}</h2><p>${esc(a.applied_position)}, ${esc(a.experience)}. Received ${nice(a.submitted_at)}.</p><table class="spec"><tbody><tr><td>Phone</td><td>${esc(a.phone)}</td></tr><tr><td>Email</td><td>${esc(a.email)}</td></tr><tr><td>Address</td><td>${esc(a.address)}</td></tr><tr><td>Qualification</td><td>${esc(a.qualification)}</td></tr>${/^https:\/\//.test(a.resume_url) ? `<tr><td>Résumé</td><td><a href="${esc(a.resume_url)}" target="_blank" rel="noopener noreferrer">Open link</a></td></tr>` : ""}${a.cover_letter ? `<tr><td>Message</td><td class="pre">${esc(a.cover_letter)}</td></tr>` : ""}</tbody></table><div class="form" style="margin-top:14px"><div><label for="cs${a.id}">Status</label><select id="cs${a.id}">${opts([["new", "New"], ["contacted", "Contacted"], ["closed", "Closed"]], a.status)}</select></div><div><label for="cn${a.id}">Notes</label><input id="cn${a.id}" value="${esc(a.notes)}"></div><div class="full"><button class="btn dark" data-a="savecareer" data-id="${a.id}">Save</button></div></div></div>`).join("") : '<div class="panel"><p>No applications yet. They appear here when someone uses the form on the Career page.</p></div>'}`); };
+
+/* ---------- projects ---------- */
+let PQ = { q: "", s: "" };
+V.projects = async () => {
+    const { projects } = await A("projects"), list = projects.filter(p => (!PQ.q || (p.name + p.city + p.place + p.developer).toLowerCase().includes(PQ.q.toLowerCase())) && (!PQ.s || (PQ.s === "archived" ? p.archived : !p.archived && p.status === PQ.s)));
+    frame("projects", `<div class="ctop"><h1>Projects</h1><button class="btn" data-a="newproject">Add project</button></div><div class="filters"><input type="search" data-pq="q" aria-label="Search projects" placeholder="Name, city or developer" value="${esc(PQ.q)}"><select data-pq="s" aria-label="Status">${opts([["", "All"], ["published", "Published"], ["draft", "Draft"], ["archived", "Archived"]], PQ.s)}</select></div><div class="panel"><table class="rows stack"><thead><tr><th></th><th>Project</th><th>City</th><th>RERA</th><th>Status</th><th>Still to do</th></tr></thead><tbody>${list.map(p => { const m = p.checks.filter(c => !c.ok); return `<tr><td style="width:84px">${p.image ? `<img src="${esc(thumbOf(p.image))}" alt="" style="width:72px;aspect-ratio:4/3;object-fit:cover">` : ""}</td><td data-l="Project"><a href="#project-${p.slug}">${esc(p.name)}</a></td><td data-l="City">${esc(p.city)}</td><td data-l="RERA">${p.rera ? esc(p.rera) : `<span class="tag ${p.reraStatus === "exempt" ? "ok" : "bad"}">${p.reraStatus === "exempt" ? "Exempt" : "Not given"}</span>`}</td><td data-l="Status">${p.archived ? tag("archived") : p.hold ? '<span class="tag bad">On hold</span>' : tag(p.status)}</td><td data-l="To do">${m.length ? esc(m.map(x => x.label).slice(0, 2).join("; ")) + (m.length > 2 ? ` and ${m.length - 2} more` : "") : "Nothing"}</td></tr>`; }).join("") || '<tr><td colspan="6">No projects match.</td></tr>'}</tbody></table></div>`);
+};
+V.project = async slug => {
+    if (slug && !(D?.kind === "project" && D.was === slug)) { const r = await A("projects/" + slug); await base(true); D = { kind: "project", was: slug, checks: r.checks, ...r.project }; }
+    const p = D, d = p.data, isNew = !p.was, s = p.archived ? "archived" : p.status, rel = links.filter(l => l.kind === "project" && l.href !== "cms:project:" + p.uid);
+    saver = async () => { const r = isNew ? await A("projects", "POST", D) : await A("projects/" + D.was, "PUT", D); D = null; mark(false); const to = "project-" + r.slug; location.hash === "#" + to ? await route() : location.hash = to; };
+    frame("projects", `${savebar(["projects", "All projects"], esc(p.name || "New project"), `${isNew ? "" : p.hold ? '<span class="tag bad">On hold</span>' : tag(s)}${isNew ? "" : `<a class="btn line" href="/projects/${esc(p.was)}?preview=1" target="_blank" rel="noopener">Preview</a>`}<button class="btn dark" data-a="save">Save</button>${isNew ? "" : s === "published" ? `<button class="btn line" data-a="pact" data-v="unpublish">Unpublish</button>` : s === "draft" ? `<button class="btn" data-a="pact" data-v="publish">Publish</button>` : ""}`)}
+<div class="ed"><div><div class="panel"><h2>Basics</h2><div class="form">${fld("Project name", "name")}${fld("Page address", "slug", { note: s === "published" ? "If you change this, the old address sends visitors to the new one." : "Small letters, numbers and hyphens." })}${fld("Developer", "developer")}${fld("City", "city", { opts: [["", "Choose"], ...cityNames()], note: "Add more under Categories." })}${fld("Exact location", "data.place")}${fld("Type", "type", { opts: [["", "Choose"], "Residential plots", "Residential and commercial plots", "Commercial plots", "Villa", "Apartments"] })}${fld("Area", "data.area")}${fld("Price", "data.price", { ph: "Hidden if empty" })}${fld("Status shown to buyers", "data.stage", { opts: [["", "Not shown"], "New launch", "Open for booking", "Ready to move", "Sold out"] })}${fld("Label on the card", "data.badge", { ph: "For example: New launch" })}${fld("One-line summary", "data.line", { full: 1 })}${fld("Overview", "data.about", { area: 1, rows: 5, full: 1 })}<div>${chk("Show on the homepage", "featured")}</div>${fld("Order in lists", "sort", { type: "number", attr: 'min="0" max="9999"' })}</div></div>
+<div class="panel"><h2>RERA and approval</h2><div class="form">${fld("RERA status", "reraStatus", { re: 1, opts: [["", "Choose"], ["registered", "Registered"], ["unconfirmed", "Not confirmed yet"], ["exempt", "Exempt, with a document"]] })}${fld("RERA number", "rera")}${fld("RERA website", "data.reraPortal", { opts: [["", "Choose"], "Rajasthan RERA", "MahaRERA", "GujRERA"] })}${fld("Link to the RERA record", "data.reraUrl", { ph: "https://" })}${fld("Note under the number", "data.reraNote", { full: 1 })}${p.reraStatus === "exempt" ? fld("Why it is exempt", "reraReason", { area: 1, full: 1 }) + picBox("Supporting document", "reraDocument", { pdf: 1 }) : ""}${fld("Hold note", "hold", { area: 1, full: 1, note: "A project with a note here cannot be published. Only the owner can clear it." })}${fld("Still to confirm (staff only)", "data.toConfirm", { area: 1, full: 1 })}</div>${isNew ? "" : p.approvedAt ? `<p class="note">Facts approved ${nice(p.approvedAt)} by ${esc(p.approvedBy)}.</p>` : can("owner") ? '<p style="margin:14px 0 0"><button class="btn line" data-a="pact" data-v="approve">I have checked and approve these facts</button></p>' : '<p class="note">The owner still has to approve these facts.</p>'}</div>
+<div class="panel"><h2>Details</h2><div class="form">${fld("Highlights, one per line", "data.high", { area: 1, list: "lines" })}${fld("Amenities, one per line", "data.am", { area: 1, list: "lines", rows: 6 })}${fld("Fact table: label | value", "data.facts", { area: 1, list: "pairs", rows: 5 })}${fld("Plot sizes: width × depth in metres", "data.plots", { area: 1, list: "plots", rows: 5, note: "These draw the plot-to-scale picture." })}${fld("Nearby places: name | km", "data.near", { area: 1, list: "near", rows: 5 })}${fld("Note about distances", "data.nearNote", { area: 1 })}${fld("Questions: question | answer", "data.faq", { area: 1, list: "pairs", full: 1, rows: 5 })}${fld("Map latitude", "data.lat", { type: "number", attr: 'step="any"' })}${fld("Map longitude", "data.lng", { type: "number", attr: 'step="any"' })}${fld("Google Maps link, if there is no pin", "data.map", { full: 1, ph: "https://maps.app.goo.gl/…" })}${fld("YouTube video ID", "data.yt", { ph: "11 letters and numbers, or paste the link", attr: "data-yt-id" })}</div></div>
+<div class="panel"><h2>Photos</h2><p class="note" style="margin:0 0 12px">The first photo is the main one. At least four are needed to publish.</p>${(d.gallery || []).map((g, i) => `<div class="ph-row">${img(g.src)}${fld("Alt text", `data.gallery.${i}.alt`, { ph: "Describe the picture" })}<div class="mini"><button class="btn line" data-a="gmove" data-i="${i}" data-d="-1"${i ? "" : " disabled"}>Up</button><button class="btn line" data-a="gmove" data-i="${i}" data-d="1"${i < d.gallery.length - 1 ? "" : " disabled"}>Down</button><button class="btn line" data-a="gmove" data-i="${i}" data-d="0">Remove</button></div></div>`).join("")}<div class="mini" style="margin-top:14px"><button class="btn line" data-a="pick" data-p="data.gallery" data-type="image" data-many="1">Add photos</button>${chk("These are artist’s impressions", "data.renders")}</div></div></div>
+<div>${isNew ? "" : `<div class="panel"><h2>Before you publish</h2><ul class="todo">${p.checks.map(c => `<li class="${c.ok ? "done" : ""}">${esc(c.label)}${c.must ? "" : " (advised)"}<span class="sr">${c.ok ? ", done" : ", to do"}</span></li>`).join("")}</ul></div>`}<div class="panel stackf"><h2>Layout and brochure</h2>${picBox("Layout plan", "data.plan")}${fld("Note under the plan", "data.planNote")}${picBox("Brochure (PDF)", "data.brochure", { pdf: 1 })}</div><div class="panel stackf"><h2>Search engine listing</h2><div class="serp" data-serp="project"></div>${fld("Search title", "data.seoT")}${fld("Description", "data.seoD", { area: 1 })}${fld("Canonical address", "data.canon", { ph: "Leave empty to use this page" })}${picBox("Social sharing image", "data.social")}</div><div class="panel stackf"><h2>Related projects</h2><div class="seg">${rel.map(l => { const u = l.href.split(":")[2]; return `<button data-a="toggle" data-p="data.rel" data-v="${u}" data-max="3" aria-pressed="${(d.rel || []).includes(u)}">${esc(l.title)}</button>`; }).join("")}</div></div>${isNew ? "" : `<div class="panel mini"><button class="btn line" data-a="pact" data-v="duplicate">Duplicate</button><button class="btn line" data-a="pact" data-v="${p.archived ? "restore" : "archive"}">${p.archived ? "Restore" : "Archive"}</button></div>`}</div></div>`);
+    serp();
+};
+
+/* ---------- generic lists of items ---------- */
+async function items(kind) { return (await A("items?kind=" + kind)).items; }
+function itemScreen(cur, title, intro, kind, list, blank, form, label = x => x.title, extra = "") {
+    D = { kind, list }; mark(false);
+    const draw = () => frame(cur, `<div class="ctop"><h1>${title}</h1><button class="btn" data-a="iadd">Add</button></div>${intro ? `<p class="sample">${intro}</p>` : ""}${extra}${D.list.map((x, i) => `<details class="panel sec"${openItem === i ? " open" : ""}><summary data-open="${i}">${x.data.img ? `<img src="${esc(thumbOf(x.data.img))}" alt="" style="width:92px;height:56px;object-fit:cover">` : ""}<span>${esc(label(x) || "New")}<small>${x.status === "published" ? x.starts > today() ? "Starts " + nice(x.starts) : x.ends && x.ends < today() ? "Ended " + nice(x.ends) : "Showing" : st(x.status)[1]}</small></span></summary>${openItem === i ? form(`list.${i}`, x, i) : ""}<div class="mini" style="margin-top:14px"><button class="btn dark" data-a="isave" data-i="${i}">Save</button>${x.id ? `<button class="btn line" data-a="istatus" data-i="${i}" data-v="${x.status === "published" ? "draft" : "published"}">${x.status === "published" ? "Hide" : "Show on website"}</button><button class="btn line" data-a="imove" data-i="${i}" data-d="-1"${i ? "" : " disabled"}>Move up</button><button class="btn line" data-a="imove" data-i="${i}" data-d="1"${i < D.list.length - 1 ? "" : " disabled"}>Move down</button><button class="btn line" data-a="istatus" data-i="${i}" data-v="${x.status === "archived" ? "draft" : "archived"}">${x.status === "archived" ? "Restore" : "Archive"}</button>` : ""}</div></details>`).join("") || '<div class="panel"><p>Nothing here yet. Select Add to make the first one.</p></div>'}`);
+    D.draw = draw; D.blank = blank; draw();
+}
+const dates = p => fld("Start showing on", p + ".starts", { type: "date", note: "Empty means now." }) + fld("Stop showing after", p + ".ends", { type: "date", note: "Empty means never." });
+V.home = async () => { await base(true); const s = me.role === "owner" ? (await A("settings")).settings : null, list = await items("slide"); itemScreen("home", "Homepage slider", `The slides at the top of the homepage. ${s ? `Each one stays for ${esc(s.heroSeconds)} seconds; change this in Website settings.` : ""} Featured projects are chosen inside each project.`, "slide", list, { t: "", b: "See the project", to: "/projects", img: "", imgT: "", imgM: "", alt: "" }, (p, x) => `<div class="devs">${[["Desktop", "img", "16/7"], ["Tablet", "imgT", "4/3"], ["Phone", "imgM", "4/5"]].map(([n, k, a]) => `<figure><div class="dev" style="aspect-ratio:${a}">${img(x.data[k] || x.data.img)}<span><b>${esc(x.title)}</b></span></div><figcaption>${n}<button class="btn line" data-a="pick" data-p="${p}.data.${k}" data-type="image">Choose</button></figcaption></figure>`).join("")}</div><div class="form">${fld("Heading", p + ".title", { full: 1 })}${fld("Text", p + ".data.t", { full: 1 })}${fld("Button text", p + ".data.b")}${linkFld("Button goes to", p + ".data.to")}${fld("Alt text", p + ".data.alt", { full: 1 })}${dates(p)}</div>`); };
+V.videos = async () => { await base(); const pr = (await A("projects")).projects, list = await items("video"); itemScreen("videos", "Videos", "Videos play on the page after a visitor selects them.", "video", list, { id: "", by: "", len: "", desc: "", thumb: "", where: ["home"], feature: false }, (p, x) => `<div class="form">${fld("YouTube link", p + ".data.id", { full: 1, attr: "data-yt-id", ph: "https://youtu.be/…" })}${fld("Title", p + ".title", { full: 1 })}${fld("Channel", p + ".data.by")}${fld("Length", p + ".data.len", { ph: "For example: 32 min" })}${fld("Description", p + ".data.desc", { area: 1, full: 1 })}<div class="full"><strong style="font-size:15px">Show on</strong><div class="seg" style="margin-top:6px">${[["home", "Homepage"], ["blog", "Blog page"], ...pr.map(q => [q.slug, q.name])].map(w => `<button data-a="toggle" data-p="${p}.data.where" data-v="${w[0]}" aria-pressed="${(x.data.where || []).includes(w[0])}">${esc(w[1])}</button>`).join("")}</div></div><div class="full">${chk("Show this one large", p + ".data.feature")}</div>${picBox("Own cover picture (optional)", p + ".data.thumb")}</div>`); };
+V.faqs = async () => itemScreen("faqs", "FAQs", "Questions shown on the homepage. Project questions are inside each project.", "faq", await items("faq"), { a: "", where: ["home"] }, p => `<div class="form">${fld("Question", p + ".title", { full: 1 })}${fld("Answer", p + ".data.a", { area: 1, full: 1 })}</div>`);
+V.testimonials = async () => itemScreen("testimonials", "Testimonials", "A testimonial appears only after you record the customer’s consent. Never add phone numbers.", "testimonial", await items("testimonial"), { text: "", place: "", consent: false, consentNote: "" }, p => `<div class="form">${fld("Customer name", p + ".title")}${fld("City or project", p + ".data.place")}${fld("What they said", p + ".data.text", { area: 1, full: 1 })}<div class="full">${chk("The customer agreed to be shown on the website", p + ".data.consent")}</div>${fld("When and how they agreed", p + ".data.consentNote", { full: 1, ph: "For example: WhatsApp message, 3 January 2027" })}</div>`);
+V.menus = async param => { await base(true); const k = param === "footer" ? "footer" : "menu"; itemScreen("menus", "Menus and footer", "", k, await items(k), k === "menu" ? { href: "", mega: false } : { href: "", group: "Company" }, p => `<div class="form">${fld("Text", p + ".title")}${linkFld("Goes to", p + ".data.href")}${k === "menu" ? `<div class="full">${chk("Open a list of projects by city", p + ".data.mega")}</div>` : ""}</div>`, x => x.title, `<div class="seg" style="margin-bottom:16px"><button data-go="menus" aria-pressed="${k === "menu"}">Main menu</button><button data-go="menus-footer" aria-pressed="${k === "footer"}">Footer links</button></div><p class="note" style="margin:0 0 14px">Address, phone and social links are in Website settings.</p>`); };
+V.popup = async param => { await base(true); const k = param === "bar" ? "announcement" : "popup"; itemScreen("popup", "Popup and announcement", "", k, await items(k), k === "popup" ? { text: "", first: 3, every: 60, device: "all", pages: "", image: "", button: "Request a call back", askBudget: true, askProject: true } : { label: "", to: "", bg: "#c8981e", fg: "#15140f" }, p => k === "popup" ? `<div class="form">${fld("Heading", p + ".title", { full: 1 })}${fld("Text", p + ".data.text", { area: 1, full: 1 })}${fld("Button text", p + ".data.button")}${fld("Show on", p + ".data.device", { opts: [["all", "All devices"], ["phone", "Phones only"], ["computer", "Computers and tablets"]] })}${fld("First appears after, in seconds", p + ".data.first", { type: "number", attr: 'min="1" max="600"' })}${fld("Then again every, in seconds", p + ".data.every", { type: "number", attr: 'min="0" max="3600"', note: "0 means once per visit." })}${fld("Only on these pages", p + ".data.pages", { full: 1, ph: "Empty means every page. Example: /, /projects/*" })}<div>${chk("Ask for a project", p + ".data.askProject")}</div><div>${chk("Ask for a budget", p + ".data.askBudget")}</div>${picBox("Picture (optional)", p + ".data.image")}${dates(p)}</div><p class="note">It never opens over a form or another window, on the privacy or career page, or after the visitor has sent an enquiry.</p>` : `<div class="form">${fld("Text", p + ".title", { full: 1 })}${fld("Link text", p + ".data.label")}${linkFld("Link goes to", p + ".data.to")}<label class="sw"><input type="color" data-b="${p}.data.bg" value="${esc(at(p + ".data.bg") || "#c8981e")}"> Background</label><label class="sw"><input type="color" data-b="${p}.data.fg" value="${esc(at(p + ".data.fg") || "#15140f")}"> Text colour</label>${dates(p)}</div><p class="note">If several bars are showing, visitors see the first one.</p>`, x => x.title, `<div class="seg" style="margin-bottom:16px"><button data-go="popup" aria-pressed="${k === "popup"}">Popup</button><button data-go="popup-bar" aria-pressed="${k !== "popup"}">Announcement bar</button></div>`); };
+
+/* ---------- blog ---------- */
+const plain = h => h.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+let BQ = { q: "", s: "" }, allPosts = [];
+function checks(p) {
+    const b = p.content || "", d = p.data || {}, t = d.seoT || p.title || "", x = d.seoD || p.excerpt || "", w = plain(b) ? plain(b).split(" ").length : 0; let lvl = 1, order = true; for (const m of b.matchAll(/<h([1-6])/gi)) { if (+m[1] > lvl + 1) order = false; lvl = +m[1]; }
+    const refs = [...b.matchAll(/href="(cms:[^"]+)"/g)].map(m => m[1]), bad = refs.filter(r => !links.some(l => l.href === r && l.live));
+    return [["Title is written", !!p.title], ["Search title is 30 to 60 characters", t.length >= 30 && t.length <= 60], ["Description is 110 to 160 characters", x.length >= 110 && x.length <= 160], ["No other article uses this title", !allPosts.some(o => o.uid !== p.uid && (o.data?.seoT || o.title) === t)], ["Has section headings", /<h2/i.test(b)], ["No main heading inside the text", !/<h1/i.test(b)], ["Headings go in order", order], ["Links to a project or page", refs.length > 0 || /href="\//.test(b)], ["No broken links", !bad.length], ["Every picture has alt text", !/<img(?![^>]*alt="[^"]+")/i.test(b) && !!d.alt], ["At least 300 words", w >= 300]];
+}
+V.posts = async () => {
+    const [r] = await Promise.all([A("posts"), base(true)]); allPosts = r.posts; const list = allPosts.filter(p => (!BQ.q || (p.title + p.category).toLowerCase().includes(BQ.q.toLowerCase())) && (!BQ.s || p.state === BQ.s));
+    frame("posts", `<div class="ctop"><h1>Blog</h1><button class="btn" data-a="newpost">Write an article</button></div><div class="filters"><input type="search" data-bq="q" aria-label="Search articles" placeholder="Title or category" value="${esc(BQ.q)}"><select data-bq="s" aria-label="Status">${opts([["", "All"], ["published", "Published"], ["draft", "Draft"], ["scheduled", "Scheduled"], ["archived", "Archived"]], BQ.s)}</select></div><div class="panel"><table class="rows stack"><thead><tr><th>Article</th><th>Category</th><th>Status</th><th>SEO checks</th><th>Date</th></tr></thead><tbody>${list.map(p => { const c = checks(p), n = c.filter(x => x[1]).length; return `<tr><td data-l="Article"><a href="#post-${p.uid}">${esc(p.title)}</a></td><td data-l="Category">${esc(p.category)}</td><td data-l="Status">${tag(p.state)}${p.state === "scheduled" ? " " + nice(p.scheduledFor) : ""}</td><td data-l="SEO"><span class="tag ${n === c.length ? "ok" : "warn"}">${n} of ${c.length}</span></td><td data-l="Date">${nice(p.date)}</td></tr>`; }).join("") || '<tr><td colspan="5">No articles match.</td></tr>'}</tbody></table></div>`);
+};
+V.post = async uid => {
+    if (!(D?.kind === "post" && (D.uid || "new") === uid)) { const [l] = await Promise.all([A("posts"), base(true)]); allPosts = l.posts; if (uid === "new") D = { kind: "post", title: "", slug: "", excerpt: "", content: "", category: cats.find(c => c.kind === "blog")?.name || "", image: "", date: today(), author: "Raj Real Estate", featured: false, state: "draft", data: { index: true } }; else { const r = await A("posts/" + uid); D = { kind: "post", ...r.post, linkedFrom: r.linkedFrom }; D.data.index ??= true; } }
+    const p = D, isNew = !p.uid, locked = p.locked && !p.changeAddress;
+    saver = async () => { D.content = $("#doc").innerHTML; const r = isNew ? await A("posts", "POST", D) : await A("posts/" + p.uid, "PUT", D); D = null; mark(false); location.hash === "#post-" + r.uid ? await route() : location.hash = "post-" + r.uid; };
+    frame("posts", `${savebar(["posts", "All articles"], isNew ? "New article" : "Edit article", `${tag(p.state)}${isNew ? "" : `<a class="btn line" href="/blog/${esc(allPosts.find(o => o.uid === p.uid)?.slug)}?preview=1" target="_blank" rel="noopener">Preview</a>`}<button class="btn dark" data-a="save">${p.state === "published" ? "Save changes" : "Save draft"}</button>${isNew ? "" : p.state === "published" ? '<button class="btn line" data-a="bact" data-v="unpublish">Unpublish</button>' : '<button class="btn line" data-a="schedule">Schedule</button><button class="btn" data-a="bact" data-v="publish">Publish</button>'}`)}
+<div class="ed"><div class="panel"><label class="sr" for="e-title">Title</label><input id="e-title" class="title" data-b="title" placeholder="Article title" value="${esc(p.title)}"><div class="tools" role="toolbar" aria-label="Formatting"><select id="blk" aria-label="Text style"><option value="p">Paragraph</option>${[1, 2, 3, 4, 5, 6].map(n => `<option value="h${n}">Heading ${n}</option>`).join("")}</select>${[["bold", "<b>Bold</b>"], ["italic", "<i>Italic</i>"], ["underline", "<u>Underline</u>"], ["insertUnorderedList", "Bullets"], ["insertOrderedList", "Numbers"]].map(c => `<button data-c="${c[0]}">${c[1]}</button>`).join("")}<button data-a="quote">Quote</button><button data-a="link"><b>Link</b></button><button data-c="unlink">Remove link</button><button data-a="eimage">Image</button><button data-a="egallery">Gallery</button><button data-a="evideo">YouTube</button><button data-a="etable">Table</button><button data-a="ecta">Button</button><button data-c="insertHorizontalRule">Line</button><button data-c="removeFormat">Clear</button><button data-c="undo">Undo</button><button data-c="redo">Redo</button></div><div class="doc" id="doc" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Article content"></div></div>
+<div><div class="panel stackf"><h2>Article details</h2>${fld("Category", "category", { opts: [["", "Choose"], ...cats.filter(c => c.kind === "blog").map(c => c.name)] })}${fld("Publication date", "date", { type: "date" })}${fld("Author", "author")}${chk("Feature this article", "featured")}${fld("Short summary", "excerpt", { area: 1 })}</div><div class="panel stackf"><h2>Featured image</h2>${picBox("Picture", "image")}${fld("Alt text", "data.alt", { ph: "Describe the picture" })}</div>
+<div class="panel stackf"><h2>Search engine listing</h2><div class="serp" data-serp="post"></div>${fld("Search title", "data.seoT", { ph: "Uses the article title if empty" })}${fld("Description", "data.seoD", { area: 1, ph: "Uses the short summary if empty" })}${fld("Page address", "slug", { attr: locked ? "disabled" : "" })}${locked ? '<p class="note" style="margin:0">Locked, because the article has been published. <button class="text-link" style="background:none;border:0;padding:0;cursor:pointer" data-a="unlockslug">Change it</button></p>' : p.changeAddress ? '<p class="note" style="margin:0">The old address will send visitors to the new one.</p>' : ""}${fld("Focus keyword", "data.key")}${fld("Secondary keywords", "data.key2", { ph: "Separate with commas" })}${fld("Canonical address", "data.canon", { ph: "Leave empty to use this page" })}${chk("Show in search engines", "data.index")}</div><div class="panel stackf"><h2>When shared on social media</h2>${fld("Title", "data.ogT", { ph: "Uses the search title if empty" })}${fld("Description", "data.ogD", { ph: "Uses the search description if empty" })}${picBox("Picture", "data.ogImage")}</div>
+<div class="panel"><h2>Before you publish</h2><ul class="todo" id="todo"></ul></div><div class="panel"><h2>Suggested links</h2><div id="sugg" class="seg"></div></div><div class="panel stackf"><h2>Related projects</h2><div class="seg">${links.filter(l => l.kind === "project").map(l => `<button data-a="toggle" data-p="data.related" data-v="${l.href.split(":")[2]}" data-max="3" aria-pressed="${(p.data.related || []).includes(l.href.split(":")[2])}">${esc(l.title)}</button>`).join("")}</div></div><div class="panel stackf"><h2>Read next</h2><div class="seg">${allPosts.filter(o => o.uid !== p.uid && o.state === "published").map(o => `<button data-a="toggle" data-p="data.relatedPosts" data-v="${o.uid}" data-max="3" aria-pressed="${(p.data.relatedPosts || []).includes(o.uid)}">${esc(o.title)}</button>`).join("")}</div></div>${p.linkedFrom?.length ? `<div class="panel"><h2>Linked from</h2><p>${p.linkedFrom.map(esc).join(", ")}</p></div>` : ""}${isNew ? "" : `<div class="panel mini"><button class="btn line" data-a="bact" data-v="duplicate">Duplicate</button><button class="btn line" data-a="bact" data-v="${p.state === "archived" ? "restore" : "archive"}">${p.state === "archived" ? "Restore" : "Archive"}</button></div>`}</div></div>`);
+    $("#doc").innerHTML = p.content; try { document.execCommand("defaultParagraphSeparator", false, "p"); } catch { /* older browsers */ } serp();
+};
+function serp() {
+    const e = $("[data-serp]"); if (!e || !D) return; const post = D.kind === "post", d = D.data || {}, t = d.seoT || D.title || D.name || "Title", x = d.seoD || D.excerpt || "Add a description so people know what the page covers.";
+    e.innerHTML = `<small>rajrealestate.co › ${post ? "blog › " : D.kind === "project" ? "projects › " : ""}${esc(D.slug || slugify(D.title || D.name || ""))}</small><b>${esc(t.length > 60 ? t.slice(0, 58) + "…" : t)}</b><p>${esc(x.length > 160 ? x.slice(0, 157) + "…" : x)}</p><p style="color:${t.length > 60 || x.length > 160 ? "var(--bad)" : "var(--soft)"}">Title ${t.length} of 60, description ${x.length} of 160</p>`;
+    if (!post) return; D.content = $("#doc").innerHTML; $("#todo").innerHTML = checks(D).map(c => `<li class="${c[1] ? "done" : ""}">${c[0]}<span class="sr">${c[1] ? ", done" : ", to do"}</span></li>`).join("");
+    const words = (D.title + " " + plain(D.content)).toLowerCase(); $("#sugg").innerHTML = links.filter(l => l.href.startsWith("cms:") && l.live && l.href !== "cms:post:" + D.uid && !D.content.includes(l.href)).map(l => [l, (l.title + " " + l.note).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 4 && words.includes(w)).length]).filter(z => z[1]).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([l]) => `<button data-a="addsugg" data-v="${esc(l.href)}">${esc(l.title)}</button>`).join("") || '<span class="note" style="margin:0">Matching projects and articles appear here as you write.</span>';
+}
+let rng = null; const keep = () => { const s = getSelection(); if (s.rangeCount && $("#doc")?.contains(s.anchorNode)) rng = s.getRangeAt(0).cloneRange(); };
+function insert(html) { const d = $("#doc"); d.focus(); const s = getSelection(); s.removeAllRanges(); if (rng && d.contains(rng.startContainer)) s.addRange(rng); else { const r = document.createRange(); r.selectNodeContents(d); r.collapse(false); s.addRange(r); } document.execCommand("insertHTML", false, html); mark(); serp(); }
+
+/* ---------- pages ---------- */
+const KINDS = [["hero", "Hero"], ["text", "Text"], ["imgtext", "Image and text"], ["projects", "Project list"], ["faq", "Questions"], ["video", "Video"], ["map", "Map"], ["form", "Enquiry form"], ["cta", "Button"], ["articles", "Articles"]];
+const TPL = { City: ["hero", "text", "projects", "faq", "form"], Location: ["hero", "imgtext", "map", "projects", "form"], Service: ["hero", "text", "imgtext", "faq", "cta"], Project: ["hero", "text", "video", "map", "form"], Campaign: ["hero", "form", "projects", "faq"], Information: ["text", "imgtext", "articles"] };
+const blankSec = k => ({ k, h: { hero: "Page heading", projects: "Projects", faq: "Common questions", video: "Watch", map: "Where it is", form: "Ask us about a plot", cta: "Ready to visit?", articles: "Read more" }[k] || "Section heading", t: k === "form" ? "Leave your number and we will call you back." : "", img: "", alt: "", b: ["hero", "cta"].includes(k) ? "Contact us" : "", to: "/contact", city: "", v: "" });
+const CORE = { index: ["Homepage", "/", [["founderTitle", "Founder heading"], ["founderText", "Founder text", 1]]], about: ["About us", "/about", [["newTitle", "Heading"], ["newText", "Text", 1], ["newVision", "Our vision", 1], ["newMission", "Our mission", 1]]], "why-us": ["Why choose us", "/why-us", [["newTitle", "Heading"], ["newReasons", "Reasons: title | text", "pairs"]]], career: ["Career", "/career", [["newTitle", "Heading"], ["newText", "Text", 1]]], contact: ["Contact", "/contact", []], projects: ["All projects", "/projects", []], privacypolicy: ["Privacy policy", "/privacypolicy", [["newText", "Replace the whole policy (leave empty to keep the current one)", 1]]] };
+let corePages = [];
+V.pages = async () => { const r = await A("pages"); corePages = r.core; frame("pages", `<div class="ctop"><h1>Pages</h1></div><div class="panel"><h2>Start a new page</h2><p class="note" style="margin:0 0 12px">Choose a template. You can add, move and remove sections afterwards.</p><div class="seg">${Object.keys(TPL).map(t => `<button data-go="page-new-${t}">${t}</button>`).join("")}</div></div><div class="panel"><h2>Pages you have made</h2>${r.pages.length ? `<table class="rows stack"><thead><tr><th>Page</th><th>Address</th><th>Template</th><th>Status</th></tr></thead><tbody>${r.pages.map(p => `<tr><td data-l="Page"><a href="#page-${p.uid}">${esc(p.title)}</a></td><td data-l="Address">/${esc(p.slug)}</td><td data-l="Template">${esc(p.template)}</td><td data-l="Status">${tag(p.archived ? "archived" : p.status)}</td></tr>`).join("")}</tbody></table>` : "<p>None yet.</p>"}</div><div class="panel"><h2>Website pages</h2><table class="rows stack"><tbody>${r.core.map(c => `<tr><td data-l="Page"><a href="#core-${c.slug}">${esc(CORE[c.slug]?.[0] || c.label)}</a></td><td data-l="Address">${esc(CORE[c.slug]?.[1] || c.path)}</td></tr>`).join("")}</tbody></table></div>`); };
+V.core = async slug => {
+    if (!(D?.kind === "core" && D.slug === slug)) { const c = (await A("pages")).core.find(x => x.slug === slug); D = { kind: "core", slug, seoTitle: c.seo_title, seoDescription: c.seo_description, content: c.content }; }
+    const [name, path, fields] = CORE[slug]; saver = async () => { await A("pages/core/" + slug, "PUT", { seoTitle: D.seoTitle, seoDescription: D.seoDescription, content: Object.fromEntries(fields.map(f => [f[0], D.content[f[0]] ?? ""])) }); mark(false); };
+    frame("pages", `${savebar(["pages", "All pages"], name, `<a class="btn line" href="${path}" target="_blank" rel="noopener">View page</a><button class="btn dark" data-a="save">Save</button>`)}${fields.length ? `<div class="panel stackf"><h2>Text</h2><p class="note" style="margin:0">Leave a field empty to use the standard text.</p>${fields.map(f => fld(f[1], "content." + f[0], f[2] === "pairs" ? { area: 1, list: "pairs", rows: 8 } : { area: f[2], rows: 5 })).join("")}</div>` : ""}<div class="panel stackf"><h2>Search engine listing</h2>${fld("Search title", "seoTitle")}${fld("Description", "seoDescription", { area: 1 })}</div>`);
+};
+V.page = async param => {
+    const neu = /^new-(\w+)$/.exec(param);
+    if (!(D?.kind === "page" && (D.uid || "new-" + D.template) === param)) { await base(true); if (neu) D = { kind: "page", template: neu[1], title: "", slug: "", sections: TPL[neu[1]].map(blankSec), data: { index: true }, status: "draft" }; else D = { kind: "page", ...(await A("pages/" + param)).page }; D.vids = (await items("video")).map(v => [v.data.id, v.title]); openItem = 0; }
+    const p = D; saver = async () => { const body = { ...D, vids: undefined }, r = neu ? await A("pages", "POST", body) : await A("pages/" + p.uid, "PUT", body); D = null; mark(false); location.hash === "#page-" + r.uid ? await route() : location.hash = "page-" + r.uid; };
+    frame("pages", `${savebar(["pages", "All pages"], esc(p.title || "New page"), `${tag(p.archived ? "archived" : p.status)}${neu ? "" : `<a class="btn line" href="/${esc(p.slug)}?preview=1" target="_blank" rel="noopener">Preview</a>`}<button class="btn dark" data-a="save">Save</button>${neu ? "" : `<button class="btn${p.status === "published" ? " line" : ""}" data-a="pgact" data-v="${p.status === "published" ? "unpublish" : "publish"}">${p.status === "published" ? "Unpublish" : "Publish"}</button>`}`)}<div class="ed"><div><div class="panel"><div class="form">${fld("Page title", "title")}${fld("Page address", "slug", { ph: "Made from the title if empty", note: p.locked ? "If you change this, the old address sends visitors to the new one." : "" })}</div></div>${p.sections.map((x, i) => { const b = `sections.${i}.`; return `<details class="panel sec"${openItem === i ? " open" : ""}><summary data-open="${i}">${KINDS.find(k => k[0] === x.k)[1]}<small>${esc(x.h)}</small></summary>${openItem === i ? `<div class="form">${fld("Heading", b + "h", { full: 1 })}${["projects", "articles", "video"].includes(x.k) ? "" : fld(x.k === "faq" ? "Questions, one per line: question | answer" : x.k === "map" ? "Place to show" : "Text", b + "t", { full: 1, area: x.k !== "map", rows: 5 })}${x.k === "projects" ? fld("City", b + "city", { opts: [["", "All cities"], ...cityNames()] }) : ""}${x.k === "video" ? fld("Video", b + "v", { full: 1, opts: [["", "Choose"], ...p.vids] }) : ""}${["hero", "cta"].includes(x.k) ? fld("Button text", b + "b") + linkFld("Button goes to", b + "to") : ""}${["hero", "imgtext"].includes(x.k) ? picBox("Picture", b + "img") + fld("Alt text", b + "alt", { full: 1 }) : ""}</div>` : ""}<div class="mini" style="margin-top:14px"><button class="btn line" data-a="smove" data-i="${i}" data-d="-1"${i ? "" : " disabled"}>Move up</button><button class="btn line" data-a="smove" data-i="${i}" data-d="1"${i < p.sections.length - 1 ? "" : " disabled"}>Move down</button><button class="btn line" data-a="smove" data-i="${i}" data-d="0">Remove</button></div></details>`; }).join("")}<div class="panel"><h2>Add a section</h2><div class="seg">${KINDS.map(k => `<button data-a="sadd" data-v="${k[0]}">${k[1]}</button>`).join("")}</div></div></div><div><div class="panel stackf"><h2>Search engine listing</h2><div class="serp" data-serp="page"></div>${fld("Search title", "data.seoT")}${fld("Description", "data.seoD", { area: 1 })}${fld("Canonical address", "data.canon", { ph: "Leave empty to use this page" })}${chk("Show in search engines", "data.index")}</div>${neu ? "" : `<div class="panel mini"><button class="btn line" data-a="pgact" data-v="duplicate">Duplicate</button><button class="btn line" data-a="pgact" data-v="${p.archived ? "restore" : "archive"}">${p.archived ? "Restore" : "Archive"}</button></div>`}</div></div>`); serp();
+};
+
+/* ---------- media ---------- */
+let MQ = { q: "", type: "", page: 1 };
+V.media = async () => { const r = await A("media?" + new URLSearchParams(MQ)); D = { kind: "media" }; frame("media", `<div class="ctop"><h1>Media library</h1></div><div class="panel drop"><p style="margin-inline:auto">Add pictures (up to 5 MB) or PDFs (up to 15 MB). Large photos are made smaller for the web before they are sent.</p><label class="btn" style="font-size:16px">Choose files<input type="file" id="up" multiple accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" class="sr"></label><p id="upmsg" class="note" role="status"></p></div><div class="filters"><input type="search" data-mq="q" aria-label="Search files" placeholder="File name, alt text or project" value="${esc(MQ.q)}"><select data-mq="type" aria-label="Type">${opts([["", "All files"], ["pdf", "PDFs"]], MQ.type)}</select></div><div class="mgrid">${r.media.map(m => `<figure><button data-a="medit" data-id="${m.id}" style="all:unset;cursor:pointer;display:block">${m.mime === "application/pdf" ? '<div style="aspect-ratio:4/3;display:grid;place-items:center;background:var(--mist)">PDF</div>' : img(m.path, m.alt)}<figcaption><b>${esc(m.filename)}</b><span class="tag ${m.alt || m.mime === "application/pdf" ? "ok" : "warn"}">${m.mime === "application/pdf" ? "PDF" : m.alt ? "Alt text added" : "Needs alt text"}</span></figcaption></button></figure>`).join("") || "<p>No files match.</p>"}</div>${r.total > 60 ? `<div class="pager"><button class="btn line" data-a="mpage" data-v="${r.page - 1}"${r.page < 2 ? " disabled" : ""}>Previous</button><span>Page ${r.page} of ${Math.ceil(r.total / 60)}</span><button class="btn line" data-a="mpage" data-v="${r.page + 1}"${r.page * 60 >= r.total ? " disabled" : ""}>Next</button></div>` : ""}`); };
+async function shrink(file) {
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return file;
+    try { const bmp = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)); if (k === 1 && file.size < 400000) return file; const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height); const b = await new Promise(ok => c.toBlob(ok, "image/webp", .84)); return b && b.type === "image/webp" && b.size < file.size ? new File([b], file.name.replace(/\.\w+$/, "") + ".webp", { type: "image/webp" }) : file; } catch { return file; }
+}
+async function sendFile(file, path = "media") { const f = new FormData(), small = await shrink(file); f.set("file", small, small.name); return (await A(path, "POST", f)).media; }
+async function pickMedia(type, many) {
+    let chosen = [], q = ""; const draw = async () => { const r = await A("media?" + new URLSearchParams({ q, type: type === "pdf" ? "pdf" : "" })), l = r.media.filter(m => type === "pdf" ? m.mime === "application/pdf" : m.mime !== "application/pdf"); const g = $("#mpgrid"); if (g) g.innerHTML = l.map(m => `<button type="button" data-path="${esc(m.path)}" data-alt="${esc(m.alt)}" aria-pressed="${chosen.some(c => c.src === m.path)}" aria-label="${esc(m.alt || m.filename)}">${type === "pdf" ? `<span style="display:block;padding:18px 8px">${esc(m.filename)}</span>` : img(m.path)}</button>`).join("") || "<p>No files yet. Add one above.</p>"; };
+    ask(type === "pdf" ? "Choose a PDF" : many ? "Choose pictures" : "Choose a picture", `<div class="mini"><label class="btn line" style="font-size:16px">Add a new file<input type="file" id="mpup" class="sr"${many ? " multiple" : ""} accept="${type === "pdf" ? "application/pdf" : "image/png,image/jpeg,image/webp,image/gif"}"></label><input type="search" id="mpq" aria-label="Search" placeholder="Search" style="flex:1;margin:0"></div><p id="mpmsg" class="note" role="status" style="margin:8px 0 0"></p><div class="mediapick" id="mpgrid"></div><p style="margin:14px 0 0"><button class="btn dark" id="mpok">Use ${many ? "these" : "this"}</button></p>`, true);
+    await draw(); $("#mpq").oninput = e => { q = e.target.value; draw(); };
+    $("#mpup").onchange = async e => { const m = $("#mpmsg"); m.textContent = "Sending…"; try { for (const f of e.target.files) { const x = await sendFile(f); if (!many) chosen = []; chosen.push({ src: x.path, alt: x.alt }); } m.textContent = "Added. Select Use to continue."; await draw(); } catch (x) { m.textContent = x.message; } };
+    $("#mpgrid").onclick = e => { const b = e.target.closest("button"); if (!b) return; const v = { src: b.dataset.path, alt: b.dataset.alt }, i = chosen.findIndex(c => c.src === v.src); if (i >= 0) chosen.splice(i, 1); else { if (!many) { chosen = []; $$("#mpgrid button").forEach(x => x.setAttribute("aria-pressed", false)); } chosen.push(v); } b.setAttribute("aria-pressed", i < 0); };
+    return new Promise(ok => { $("#mpok").onclick = () => { if (!chosen.length) return toast("Choose a file first.", true); ok(chosen); dlg.close(); }; dlg.addEventListener("close", () => ok(null), { once: true }); });
 }
 
-function showLogin(message = "") {
-    state.admin = null;
-    document.getElementById("adminApp").classList.add("d-none");
-    document.getElementById("loginScreen").classList.remove("d-none");
-    document.getElementById("loginError").textContent = message;
+/* ---------- settings screens ---------- */
+V.categories = async () => { await base(); frame("categories", `<div class="ctop"><h1>Categories</h1></div>${[["project", "Cities", "Each city with a published project gets its own page and menu entry."], ["blog", "Blog categories", ""]].map(([k, t, n]) => `<div class="panel"><div class="ctop" style="margin-bottom:8px"><h2 style="margin-right:auto">${t}</h2><button class="btn line" data-a="catedit" data-k="${k}">Add</button></div>${n ? `<p class="note" style="margin:0 0 8px">${n}</p>` : ""}<table class="rows"><tbody>${cats.filter(c => c.kind === k).map(c => `<tr><td><button class="lk" data-a="catedit" data-k="${k}" data-s="${c.slug}">${esc(c.name)}</button></td><td>${k === "project" ? "/projects/" + esc(c.slug) : ""}</td></tr>`).join("")}</tbody></table></div>`).join("")}`); };
+V.settings = async () => { const r = await A("settings"); D = { kind: "settings", ...r.settings }; saver = async () => { await A("settings", "PUT", D); mark(false); }; const s = r.services, line = (ok, t, x) => `<li class="${ok ? "done" : ""}">${t}: ${ok ? "connected" : x}</li>`; frame("settings", `${savebar(null, "Website settings", '<button class="btn dark" data-a="save">Save</button>')}<div class="ed"><div><div class="panel"><h2>Contact details</h2><div class="form">${fld("Phone", "phone")}${fld("WhatsApp", "whatsapp")}${fld("Email", "email")}${fld("Office hours", "businessHours")}${fld("Office address", "officeAddress", { area: 1, full: 1 })}${fld("Call and WhatsApp buttons", "contactButtons", { opts: [["on", "Always on screen"], ["off", "Hidden"]] })}${fld("Side on computers", "contactSide", { opts: [["right", "Right"], ["left", "Left"]] })}</div></div><div class="panel"><h2>Your RERA registration</h2><p class="note" style="margin:0 0 12px">Your own agent or company number, shown in the footer. It does not replace a project’s number.</p><div class="form">${fld("Label", "agentReraLabel", { ph: "RERA agent registration" })}${fld("Number", "agentReraNumber")}</div></div><div class="panel"><h2>Social links and footer</h2><div class="form">${fld("Instagram", "instagram")}${fld("Facebook", "facebook")}${fld("YouTube", "youtube")}${fld("LinkedIn", "linkedin")}${fld("Extra footer text", "footerText", { area: 1, full: 1 })}</div></div><div class="panel"><h2>Homepage slider</h2><div class="form">${fld("Seconds each slide stays", "heroSeconds", { type: "number", attr: 'min="2" max="30"' })}</div></div></div><div><div class="panel"><h2>Connected services</h2><ul class="todo">${line(s.email, "Email alerts", "not set up yet")}${line(s.turnstile, "Spam check (Turnstile)", "not set up yet")}${line(s.r2, "R2 storage", "not on. Files are kept in the database for now")}</ul></div></div></div>`); };
+V.seo = async () => { const [r, s] = await Promise.all([A("redirects"), A("settings")]); D = { kind: "settings", ...s.settings }; saver = async () => { await A("settings", "PUT", D); mark(false); }; frame("seo", `${savebar(null, "SEO and redirects", '<button class="btn dark" data-a="save">Save</button>')}<div class="panel"><h2>Defaults and tracking</h2><div class="form">${fld("Added after page titles", "seoTitleSuffix")}${fld("Google Tag Manager ID", "gtmId")}${fld("Google Analytics ID", "ga4Id")}${fld("Meta Pixel ID", "pixelId")}${picBox("Default sharing picture", "defaultSocialImage")}</div><p class="note">The sitemap and robots file are made automatically: <a href="/sitemap.xml" target="_blank" rel="noopener">sitemap</a>, <a href="/robots.txt" target="_blank" rel="noopener">robots</a>.</p></div><div class="panel"><h2>Redirects</h2><div class="form"><div><label for="r-f">Old address</label><input id="r-f" placeholder="/old-page"></div><div><label for="r-t">New address</label><input id="r-t" placeholder="/new-page"></div><div class="full"><button class="btn line" data-a="radd">Add redirect</button></div></div>${r.redirects.length ? `<table class="rows stack" style="margin-top:14px"><tbody>${r.redirects.map(x => `<tr><td data-l="From">${esc(x.from_path)}</td><td data-l="To">${esc(x.to_path)}</td><td data-l="Why">${esc(x.note)}</td><td><button class="lk" data-a="rdel" data-v="${esc(x.from_path)}">Remove</button></td></tr>`).join("")}</tbody></table>` : ""}</div>`); };
+const ROLES = [["owner", "Owner: everything"], ["editor", "Editor: website content"], ["sales", "Sales: enquiries"]];
+V.users = async () => { const { users } = await A("users"); frame("users", `<div class="ctop"><h1>Team</h1><button class="btn" data-a="uadd">Add person</button></div><div class="panel"><table class="rows stack"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Last sign-in</th><th></th></tr></thead><tbody>${users.map(u => `<tr><td data-l="Name">${esc(u.name) || "No name yet"}${u.active ? "" : ' <span class="tag">Switched off</span>'}</td><td data-l="Email">${esc(u.email)}</td><td data-l="Role">${ROLES.find(r => r[0] === u.role)[1].split(":")[0]}</td><td data-l="Last sign-in">${nice(u.last_login_at) || "Never"}</td><td><button class="lk" data-a="uedit" data-u="${esc(JSON.stringify(u))}">Edit</button></td></tr>`).join("")}</tbody></table></div>`); };
+V.activity = async p => { const r = await A("activity?page=" + (Number(p) || 1)); frame("activity", `<div class="ctop"><h1>Activity log</h1></div><div class="panel">${r.activity.map(a => `<div class="hist"><p>${esc(a.action)} ${esc(a.subject)}</p><span class="who">${esc(a.author)}, ${nice(a.created_at)}</span></div>`).join("") || "<p>Nothing recorded yet.</p>"}<div class="pager">${r.page > 1 ? `<a class="btn line" href="#activity-${r.page - 1}">Newer</a>` : ""}${r.activity.length === 100 ? `<a class="btn line" href="#activity-${r.page + 1}">Older</a>` : ""}</div></div>`); };
+
+/* ---------- actions ---------- */
+const reload = async () => { D = null; mark(false); await route(); };
+const afterHide = (r, what) => { if (r?.linkedFrom?.length) ask("Other pages link here", `<p>${what} is no longer live, and these still link to it. The link text stays, without the link, until it is live again:</p><ul class="todo">${r.linkedFrom.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`); };
+const needs = e => { if (e.missing) { ask("Not ready yet", `<p>${esc(e.message)} Still needed:</p><ul class="todo">${e.missing.map(x => `<li>${esc(x)}</li>`).join("")}</ul><p style="margin:14px 0 0"><button class="btn dark" data-a="close">Back to editing</button></p>`); return true; } };
+const saveFirst = async () => { if (dirty) { await saver(); } };
+const X = {
+    close() { dlg.close(); }, async logout() { await api("auth/logout", "POST").catch(() => {}); me = null; dirty = false; D = null; login(); }, mypassword() { passwordScreen(); },
+    async save(b) { b.disabled = true; try { await saver(); toast("Saved."); } finally { b.disabled = false; } },
+    newpost() { D = null; location.hash = "post-new"; }, newproject: async () => { await base(true); D = { kind: "project", was: "", uid: "", name: "", slug: "", city: "", type: "", developer: "", rera: "", reraStatus: "", hold: "", featured: false, sort: 0, status: "draft", checks: [], data: { gallery: [], renders: true } }; location.hash = "project-"; await V.project(""); },
+    async pact(b) { const v = b.dataset.v, slug = D.was, name = D.name; if (["unpublish", "archive"].includes(v) && !await sure(v === "archive" ? "Archive this project?" : "Take this project off the website?", "Visitors will no longer see it. Nothing is deleted, and you can bring it back.", v === "archive" ? "Archive" : "Unpublish")) return; if (v === "approve" && !await sure("Approve these facts?", `You are confirming that the name, location, RERA details, sizes and amenities of ${esc(name)} are correct.`, "Approve")) return; if (dirty) { D.stay = 1; await saver(); } try { const r = await A(`projects/${slug}/${v}`, "POST"); if (r.slug) { D = null; mark(false); location.hash = "project-" + r.slug; return toast("Copied as a draft."); } await reload(); toast({ publish: "Published. It is on the website now.", unpublish: "Unpublished.", archive: "Archived.", restore: "Restored as a draft.", approve: "Approved." }[v]); afterHide(r, name); } catch (e) { if (!needs(e)) throw e; } },
+    async bact(b) { const v = b.dataset.v, uid = D.uid, t = D.title; if (["unpublish", "archive"].includes(v) && !await sure(v === "archive" ? "Archive this article?" : "Take this article off the website?", "Visitors will no longer see it. Nothing is deleted.", v === "archive" ? "Archive" : "Unpublish")) return; if (dirty) await saver(); try { const r = await A(`posts/${uid}/${v}`, "POST"); if (r.uid) { D = null; mark(false); location.hash = "post-" + r.uid; return toast("Copied as a draft."); } await reload(); toast({ publish: "Published. It is on the blog now.", unpublish: "Unpublished.", archive: "Archived.", restore: "Restored as a draft." }[v]); afterHide(r, t); } catch (e) { if (!needs(e)) throw e; } },
+    schedule() { ask("Schedule this article", '<label for="sc">Go live on</label><input id="sc" type="datetime-local"><p class="note">In your own time zone.</p><p style="margin:14px 0 0"><button class="btn dark" data-a="schedule2">Schedule</button></p>'); },
+    async schedule2() { const v = $("#sc").value; if (!v) return toast("Choose a date and time.", true); const uid = D.uid; dlg.close(); if (dirty) await saver(); try { await A(`posts/${uid}/schedule`, "POST", { at: new Date(v).toISOString() }); await reload(); toast("Scheduled."); } catch (e) { if (!needs(e)) throw e; } },
+    async pgact(b) { const v = b.dataset.v, uid = D.uid, t = D.title; if (["unpublish", "archive"].includes(v) && !await sure(v === "archive" ? "Archive this page?" : "Take this page off the website?", "Visitors will no longer see it. Nothing is deleted.", v === "archive" ? "Archive" : "Unpublish")) return; if (dirty) await saver(); try { const r = await A(`pages/${uid}/${v}`, "POST"); if (r.uid) { D = null; mark(false); location.hash = "page-" + r.uid; return toast("Copied as a draft."); } await reload(); toast({ publish: "Published. The page is live now.", unpublish: "Unpublished.", archive: "Archived.", restore: "Restored as a draft." }[v]); afterHide(r, t); } catch (e) { if (!needs(e)) throw e; } },
+    unlockslug() { sync(); D.changeAddress = true; redraw(); },
+    gmove(b) { const l = D.data.gallery, i = +b.dataset.i, d = +b.dataset.d; d ? [l[i], l[i + d]] = [l[i + d], l[i]] : l.splice(i, 1); mark(); redraw(); },
+    smove(b) { const l = D.sections, i = +b.dataset.i, d = +b.dataset.d; if (d) { [l[i], l[i + d]] = [l[i + d], l[i]]; openItem = i + d; } else { l.splice(i, 1); openItem = -1; } mark(); redraw(); }, sadd(b) { D.sections.push(blankSec(b.dataset.v)); openItem = D.sections.length - 1; mark(); redraw(); },
+    toggle(b) { const p = b.dataset.p, l = [...(at(p) || [])], i = l.indexOf(b.dataset.v); if (i >= 0) l.splice(i, 1); else { if (b.dataset.max && l.length >= +b.dataset.max) return toast(`Choose up to ${b.dataset.max}. Remove one first.`, true); l.push(b.dataset.v); } put(p, l); b.setAttribute("aria-pressed", i < 0); },
+    async pick(b) { sync(); const p = b.dataset.p, many = !!b.dataset.many, r = await pickMedia(b.dataset.type, many); if (!r) return; many ? put(p, [...(at(p) || []), ...r.filter(x => !(at(p) || []).some(y => y.src === x.src))]) : put(p, r[0].src); if (p === "image" && !D.data.alt) D.data.alt = r[0].alt; redraw(); }, unpick(b) { sync(); put(b.dataset.p, ""); redraw(); },
+    iadd() { D.list.push({ title: "", status: "draft", starts: "", ends: "", data: structuredClone(D.blank) }); openItem = D.list.length - 1; mark(); D.draw(); },
+    async isave(b, status) { const x = D.list[+b.dataset.i], r = await A("items" + (x.id ? "/" + x.id : ""), x.id ? "PUT" : "POST", { kind: D.kind, title: x.title, data: x.data, status: status || x.status, starts: x.starts, ends: x.ends }); x.id = r.id; if (status) x.status = status; mark(false); D.draw(); toast("Saved."); },
+    async istatus(b) { await X.isave(b, b.dataset.v); }, async imove(b) { const l = D.list, i = +b.dataset.i, j = i + +b.dataset.d; [l[i], l[j]] = [l[j], l[i]]; openItem = j; await A("items/order", "POST", { kind: D.kind, ids: l.filter(x => x.id).map(x => x.id) }); D.draw(); toast("Order saved."); },
+    lview(b) { LF.view = b.dataset.v; route(); }, lclear() { LF = { view: LF.view }; history.replaceState(null, "", "#leads"); route(); }, lpage(b) { LF.page = b.dataset.v; route(); },
+    async export() { if (!await sure("Export these enquiries?", "The file holds customers’ names and phone numbers. Keep it safe. This export is recorded in the activity log.", "Export")) return; const r = await fetch("/api/cms/admin/leads/export?" + lq({ page: "" }), { method: "POST" }); if (!r.ok) return toast("The export did not work. Please try again.", true); const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob()); a.download = `enquiries-${today()}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
+    async stage(b) { await A("leads/" + b.dataset.id, "PATCH", { stage: b.dataset.v }); await route(); toast("Stage saved."); },
+    async savelead(b) { await A("leads/" + b.dataset.id, "PATCH", { followUp: $("#ld-f").value, assignedTo: Number($("#ld-o").value) || null, note: $("#ld-n").value.trim() || undefined }); mark(false); await route(); toast("Saved."); }, async fdone(b) { await A("leads/" + b.dataset.id, "PATCH", { followUp: "", done: true }); await route(); toast("Follow-up done."); },
+    async savecareer(b) { const i = b.dataset.id; await A("careers/" + i, "PATCH", { status: $("#cs" + i).value, notes: $("#cn" + i).value }); toast("Saved."); },
+    mpage(b) { MQ.page = +b.dataset.v; route(); },
+    async medit(b) { const r = await A("media/" + b.dataset.id), m = r.media, site = m.storage === "site"; ask(esc(m.filename), `${m.mime === "application/pdf" ? `<p><a href="${esc(m.path)}" target="_blank" rel="noopener">Open PDF</a></p>` : `<img src="${esc(m.path)}?v=${m.version}" alt="" style="max-height:300px;margin-bottom:14px">`}<div class="stackf"><div><label for="m-a">Alt text</label><input id="m-a" value="${esc(m.alt)}" placeholder="Describe the picture"></div><div><label for="m-c">Caption</label><input id="m-c" value="${esc(m.caption)}"></div></div><p class="note">${m.size ? Math.round(m.size / 1024) + " KB. " : ""}${r.uses.length ? "Used by: " + r.uses.map(esc).join(", ") : "Not used anywhere yet."}</p><div class="mini"><button class="btn dark" id="m-s">Save</button>${site ? "" : `<label class="btn line" style="font-size:16px">Replace file<input type="file" class="sr" id="m-r"></label><button class="btn line" id="m-d">Delete</button>`}</div>`); $("#m-s").onclick = guard(async () => { await A("media/" + m.id, "PUT", { alt: $("#m-a").value, caption: $("#m-c").value, project: m.project_slug }); dlg.close(); await route(); toast("Saved."); }); if (!site) { $("#m-r").onchange = guard(async e => { await sendFile(e.target.files[0], `media/${m.id}/replace`); dlg.close(); await route(); toast("Replaced everywhere it is used."); }); $("#m-d").onclick = guard(async () => { if (r.uses.length) return toast(`Still used by ${r.uses[0]}. Remove it there first.`, true); if (!await sure("Delete this file?", "It is not used anywhere. This cannot be undone.", "Delete")) return; await A("media/" + m.id, "DELETE"); await route(); toast("Deleted."); }); } },
+    catedit(b) { const k = b.dataset.k, c = cats.find(x => x.kind === k && x.slug === b.dataset.s) || {}; D = { kind: "cat", image: c.image || "" }; ask(c.slug ? "Edit category" : "Add category", `<div class="stackf"><div><label for="k-n">Name</label><input id="k-n" value="${esc(c.name)}"></div>${c.slug ? "" : '<div><label for="k-s">Page address</label><input id="k-s" placeholder="Made from the name if empty"></div>'}${k === "project" ? `<div><label for="k-i">Introduction</label><textarea id="k-i">${esc(c.intro)}</textarea></div><div><label for="k-t">Search title</label><input id="k-t" value="${esc(c.seo_title)}"></div><div><label for="k-d">Search description</label><textarea id="k-d">${esc(c.seo_description)}</textarea></div><div><label for="k-p">Picture address</label><input id="k-p" value="${esc(c.image)}" placeholder="/media/… or /images/…"></div>` : ""}<div><label for="k-o">Order</label><input id="k-o" type="number" value="${c.sort_order ?? 0}"></div><div class="mini"><button class="btn dark" id="k-ok">Save</button>${c.slug ? '<button class="btn line" id="k-x">Remove</button>' : ""}</div></div>`); $("#k-ok").onclick = guard(async () => { const g = i => $(i)?.value || ""; await A("categories", "PUT", { kind: k, name: g("#k-n"), slug: c.slug || g("#k-s"), intro: g("#k-i"), seoTitle: g("#k-t"), seoDescription: g("#k-d"), image: g("#k-p"), sort: g("#k-o") }); dlg.close(); await route(); toast("Saved."); }); if (c.slug) $("#k-x").onclick = guard(async () => { await A(`categories/${k}/${c.slug}`, "DELETE"); dlg.close(); await route(); toast("Removed."); }); },
+    async radd() { await A("redirects", "POST", { from: $("#r-f").value, to: $("#r-t").value }); await route(); toast("Redirect added."); }, async rdel(b) { if (!await sure("Remove this redirect?", `Visitors who use ${esc(b.dataset.v)} will see “page not found”.`, "Remove")) return; await A("redirects", "DELETE", { from: b.dataset.v }); await route(); toast("Removed."); },
+    uadd() { ask("Add a person", `<div class="stackf"><div><label for="u-n">Name</label><input id="u-n"></div><div><label for="u-e">Email</label><input id="u-e" type="email"></div><div><label for="u-r">Role</label><select id="u-r">${opts(ROLES, "sales")}</select></div><button class="btn dark" id="u-ok">Add</button></div>`); $("#u-ok").onclick = guard(async () => { const r = await A("users", "POST", { name: $("#u-n").value, email: $("#u-e").value, role: $("#u-r").value }); await route(); shownOnce(r.temporaryPassword); }); },
+    uedit(b) { const u = JSON.parse(b.dataset.u); ask(esc(u.name || u.email), `<div class="stackf"><div><label for="u-n">Name</label><input id="u-n" value="${esc(u.name)}"></div><div><label for="u-r">Role</label><select id="u-r">${opts(ROLES, u.role)}</select></div><label class="sw"><input type="checkbox" id="u-a"${u.active ? " checked" : ""}> Can sign in</label><div class="mini"><button class="btn dark" id="u-ok">Save</button><button class="btn line" id="u-p">Reset password</button></div></div>`); $("#u-ok").onclick = guard(async () => { await A("users/" + u.id, "PATCH", { name: $("#u-n").value, role: $("#u-r").value, active: $("#u-a").checked }); dlg.close(); await route(); toast("Saved."); }); $("#u-p").onclick = guard(async () => { shownOnce((await A(`users/${u.id}/reset`, "POST")).temporaryPassword); }); },
+    quote() { document.execCommand("formatBlock", false, "blockquote"); mark(); serp(); }, etable() { keep(); insert("<table><tbody><tr><th>Heading</th><th>Heading</th></tr><tr><td>Text</td><td>Text</td></tr><tr><td>Text</td><td>Text</td></tr></tbody></table><p><br></p>"); },
+    link() { keep(); const n = rng && (rng.startContainer.nodeType === 1 ? rng.startContainer : rng.startContainer.parentElement).closest("#doc a"); if (n) { const q = document.createRange(); q.selectNode(n); rng = q; } let to = n?.getAttribute("href") || ""; const draw = q => { $("#lk").innerHTML = links.filter(l => (l.title + " " + l.note).toLowerCase().includes(q) && l.href !== "cms:post:" + D.uid).slice(0, 40).map(l => `<button type="button" data-h="${esc(l.href)}" data-n="${esc(l.title)}" aria-pressed="${l.href === to}">${esc(l.title)}<small>${({ project: "Project", post: "Article", page: "Page" })[l.kind]}, ${esc(l.note)}${l.live ? "" : ". Not live yet"}</small></button>`).join("") || '<p style="padding:12px;margin:0">Nothing matches. Try a shorter word.</p>'; }; ask(n ? "Change link" : "Add a link", `<div class="stackf"><div><label for="lk-t">Text people see</label><input id="lk-t" value="${esc(rng ? String(rng) : "")}"></div><div><label for="lk-q">Find a project, article or page</label><input id="lk-q"></div></div><div class="links" id="lk"></div><div style="margin-top:14px"><label for="lk-u">Or paste a web address</label><input id="lk-u" placeholder="https://" value="${/^https?:/.test(to) ? esc(to) : ""}"></div><p style="margin:16px 0 0"><button class="btn dark" id="lk-ok">Use link</button></p>`); draw(""); $("#lk-q").oninput = e => draw(e.target.value.toLowerCase()); $("#lk").onclick = e => { const b = e.target.closest("button"); if (!b) return; to = b.dataset.h; $("#lk-u").value = ""; $$("#lk button").forEach(x => x.setAttribute("aria-pressed", x === b)); if (!$("#lk-t").value) $("#lk-t").value = b.dataset.n; }; $("#lk-ok").onclick = () => { const u = $("#lk-u").value.trim(); if (u && !/^https?:\/\//i.test(u)) return toast("Start the web address with https://", true); const h = u || to, t = $("#lk-t").value.trim(); if (!h) return toast("Choose something to link to first.", true); dlg.close(); insert(`<a href="${esc(h)}">${esc(t || u)}</a>${n ? "" : "&nbsp;"}`); }; },
+    addsugg(b) { const l = links.find(x => x.href === b.dataset.v); insert(`<a href="${esc(l.href)}">${esc(l.title)}</a>&nbsp;`); },
+    async eimage() { keep(); const r = await pickMedia("image"); if (!r) return; ask("About this picture", `<div class="stackf"><div><label for="i-a">Alt text</label><input id="i-a" value="${esc(r[0].alt)}"></div><div><label for="i-c">Caption (optional)</label><input id="i-c"></div><button class="btn dark" id="i-ok">Add picture</button></div>`); $("#i-ok").onclick = () => { const a = $("#i-a").value, c = $("#i-c").value; dlg.close(); insert(`<figure><img src="${esc(r[0].src)}" alt="${esc(a)}">${c ? `<figcaption>${esc(c)}</figcaption>` : ""}</figure><p><br></p>`); }; },
+    async egallery() { keep(); const r = await pickMedia("image", true); if (r) insert(`<div class="gal2">${r.map(x => `<img src="${esc(x.src)}" alt="${esc(x.alt)}">`).join("")}</div><p><br></p>`); },
+    evideo() { keep(); ask("Add a YouTube video", '<label for="yt">YouTube link</label><input id="yt" placeholder="https://youtu.be/…"><p style="margin:16px 0 0"><button class="btn dark" id="yt-ok">Add video</button></p>'); $("#yt-ok").onclick = () => { const id = ytId($("#yt").value); if (!id) return toast("Paste a full YouTube link.", true); dlg.close(); insert(`<div class="yt" data-yt="${id}">YouTube video: ${id}</div><p><br></p>`); }; },
+    ecta() { keep(); ask("Add a button", `<div class="stackf"><div><label for="ct-t">Button text</label><input id="ct-t" value="See the project"></div><div><label for="ct-u">Goes to</label><select id="ct-u">${opts(refOpts("").slice(1))}</select></div><button class="btn dark" id="ct-ok">Add button</button></div>`); $("#ct-ok").onclick = () => { const t = $("#ct-t").value.trim() || "Read more", u = $("#ct-u").value; dlg.close(); insert(`<p><a class="cta-link" href="${esc(u)}">${esc(t)}</a></p><p><br></p>`); }; }
+};
+const ytId = v => (/(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/.exec(v) || /^([\w-]{11})$/.exec(v.trim()) || [])[1] || "";
+const shownOnce = p => ask("Temporary password", `<p>Give this to the person privately. It is shown only once, and they must choose their own password when they sign in.</p><p style="font-size:22px;font-family:monospace;overflow-wrap:anywhere">${esc(p)}</p><button class="btn dark" data-a="close">Done</button>`);
+const sync = () => { if (D?.kind === "post" && $("#doc")) D.content = $("#doc").innerHTML; };
+const redraw = () => { sync(); const y = scrollY, d = dirty; if (D.draw) D.draw(); else ({ project: () => V.project(D.was), page: () => V.page(D.uid || "new-" + D.template), post: () => V.post(D.uid || "new"), settings: () => { const e = $(`[data-p="defaultSocialImage"]`); if (e) e.closest(".pickimg").querySelector("img,.none").outerHTML = img(D.defaultSocialImage); } })[D.kind]?.(); mark(d); scrollTo(0, y); };
+const guard = f => async (...a) => { try { await f(...a); } catch (e) { if (!e.quiet) toast(e.message, true); } };
+
+/* ---------- events ---------- */
+document.addEventListener("mousedown", e => { if (e.target.closest(".tools button")) e.preventDefault(); });
+document.addEventListener("click", e => {
+    const c = e.target.closest("[data-c]"); if (c) { $("#doc").focus(); document.execCommand(c.dataset.c); mark(); serp(); return; }
+    const g = e.target.closest("[data-go]"); if (g) { location.hash = g.dataset.go; return; }
+    const s = e.target.closest("summary[data-open]"); if (s) { e.preventDefault(); const i = +s.dataset.open; openItem = openItem === i ? -1 : i; redraw(); return; }
+    const b = e.target.closest("[data-a]"); if (b && X[b.dataset.a]) { e.preventDefault(); guard(X[b.dataset.a])(b); return; }
+    if (e.target.closest("#doc a")) e.preventDefault(); if (e.target === dlg) dlg.close();
+});
+let deb; const later = f => { clearTimeout(deb); deb = setTimeout(guard(f), 350); };
+const refocus = async (sel, f) => { const el = $(sel), p = el?.selectionStart; await f(); const n = $(sel); if (n) { n.focus(); try { n.setSelectionRange(p, p); } catch { /* not a text field */ } } };
+document.addEventListener("input", e => {
+    const t = e.target, d = t.dataset || {};
+    if (d.b && D) { let v = t.type === "checkbox" ? t.checked : t.type === "number" ? (t.value === "" ? "" : +t.value) : t.value; if (d.list) v = LIST[d.list][1](v); if (d.ytId !== undefined) v = ytId(v) || v; put(d.b, v); if (D.kind === "post" && d.b === "title" && !D.locked && !D.touched) { D.slug = slugify(t.value); const s = $('[data-b="slug"]'); if (s) s.value = D.slug; } if (d.b === "slug") D.touched = true; if (D.kind === "project" && !D.was && d.b === "name" && !D.touched) { D.slug = slugify(t.value); const s = $('[data-b="slug"]'); if (s) s.value = D.slug; } serp(); if (d.re !== undefined) redraw(); }
+    if (t.id === "doc") { mark(); serp(); }
+    if (["ld-f", "ld-n", "ld-o"].includes(t.id)) mark();
+    if (d.lf) { LF[d.lf] = t.value; LF.page = ""; t.type === "search" ? later(() => refocus('[data-lf="q"]', route)) : t.tagName !== "SELECT" && later(route); }
+    if (d.pq === "q") { PQ.q = t.value; later(() => refocus('[data-pq="q"]', route)); } if (d.bq === "q") { BQ.q = t.value; later(() => refocus('[data-bq="q"]', route)); } if (d.mq === "q") { MQ.q = t.value; MQ.page = 1; later(() => refocus('[data-mq="q"]', route)); }
+});
+document.addEventListener("change", e => {
+    const t = e.target, d = t.dataset || {};
+    if (t.id === "blk") { const v = t.value, s = getSelection(); keep(); $("#doc").focus(); if (rng) { s.removeAllRanges(); s.addRange(rng); } document.execCommand("formatBlock", false, v); mark(); serp(); }
+    if (d.lf && t.tagName === "SELECT") later(route); if (d.pq === "s") { PQ.s = t.value; route(); } if (d.bq === "s") { BQ.s = t.value; route(); } if (d.mq === "type") { MQ.type = t.value; MQ.page = 1; route(); }
+    if (d.ytId !== undefined) { const id = ytId(t.value); if (id) t.value = id; }
+    if (t.id === "up") guard(async () => { const m = $("#upmsg"), files = [...t.files]; let n = 0; const bad = []; for (const f of files) { m.textContent = `Sending ${++n} of ${files.length}…`; try { await sendFile(f); } catch (x) { bad.push(`${f.name}: ${x.message}`); } } await route(); $("#upmsg").textContent = bad.length ? bad.join(" ") : `${files.length} added. Select a picture to write its alt text.`; })();
+});
+document.addEventListener("selectionchange", () => { const s = getSelection(), k = $("#blk"); if (!k || !s.anchorNode || !$("#doc").contains(s.anchorNode)) return; const n = (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement).closest("h1,h2,h3,h4,h5,h6,p"); k.value = n && $("#doc").contains(n) ? n.tagName.toLowerCase() : "p"; keep(); });
+document.addEventListener("paste", e => { if (!e.target.closest?.("#doc")) return; e.preventDefault(); const h = e.clipboardData.getData("text/html"), t = e.clipboardData.getData("text/plain"); if (!h) return document.execCommand("insertText", false, t); const x = new DOMParser().parseFromString(h, "text/html"); x.querySelectorAll("script,style,meta,link,iframe,object,svg,img").forEach(n => n.remove()); x.querySelectorAll("*").forEach(n => [...n.attributes].forEach(a => { if (!(n.tagName === "A" && a.name === "href" && /^https?:/i.test(a.value))) n.removeAttribute(a.name); })); document.execCommand("insertHTML", false, x.body.innerHTML.replace(/<\/?(span|font|div|o:p)[^>]*>/gi, "")); });
+addEventListener("beforeunload", e => { if (dirty) e.preventDefault(); });
+let lastHash = location.hash, turn = 0;
+async function route() {
+    if (!me) return; const h = location.hash.slice(1), [path, query] = h.split("?"), i = path.indexOf("-"), name = i < 0 ? path : path.slice(0, i), param = i < 0 ? "" : path.slice(i + 1), v = V[name] || V[""], mine = ++turn;
+    if (D && !["project", "post", "page", "core"].includes(name)) D = null;
+    try { await v(param, query); } catch (e) { if (e.quiet) return; if (mine === turn) frame(name, `<div class="panel"><h2>This could not be opened</h2><p>${esc(e.message)}</p><a class="btn dark" href="#">Back to the dashboard</a></div>`); }
 }
-
-function showAdmin(admin) {
-    state.admin = admin;
-    document.getElementById("loginScreen").classList.add("d-none");
-    document.getElementById("adminApp").classList.remove("d-none");
-    document.getElementById("adminEmail").textContent = admin.email;
-}
-
-async function request(path, options = {}) {
-    const headers = new Headers(options.headers || {});
-    if (options.body && !(options.body instanceof FormData)) {
-        headers.set("Content-Type", "application/json");
-    }
-
-    const response = await fetch(`${API_ROOT}${path}`, {
-        credentials: "same-origin",
-        ...options,
-        headers
-    });
-    let payload = null;
-    if (response.status !== 204 &&
-        response.headers.get("content-type")?.includes("application/json")) {
-        try {
-            payload = await response.json();
-        } catch {
-            payload = null;
-        }
-    }
-
-    if (!response.ok) {
-        if (response.status === 401 && !path.startsWith("/auth/login")) {
-            showLogin("Your session ended. Sign in again to continue.");
-        }
-        if (response.status === 405 && path.startsWith("/auth/")) {
-            throw new Error("This CMS page is being served by Live Server or another static server, which cannot handle sign-in. Stop Live Server, run `npm start` in the project folder, and open http://localhost:5000/admin/.");
-        }
-        throw new Error(payload?.error ||
-            `The CMS server returned an unexpected response (HTTP ${response.status}). Verify that this page is served by the CMS application.`);
-    }
-    if (response.status !== 204 && payload === null) {
-        throw new Error("The CMS server returned an invalid response. Verify that the CMS application is running.");
-    }
-    return payload;
-}
-
-async function uploadImage(file, replacePath) {
-    const formData = new FormData();
-    formData.append("image", file);
-    if (replacePath) formData.append("replacePath", replacePath);
-    return request("/admin/uploads", { method: "POST", body: formData });
-}
-
-async function deleteImage(path, button) {
-    if (!path.trim() || !window.confirm(`Delete ${path.trim()} from GitHub? The CMS will reject deletion while content still references it.`)) {
-        return;
-    }
-    button.disabled = true;
-    try {
-        await request("/admin/uploads", {
-            method: "DELETE",
-            body: JSON.stringify({ path: path.trim() })
-        });
-        notify("Unused image deletion committed to GitHub.");
-    } catch (error) {
-        notify(error.message, true);
-    } finally {
-        button.disabled = false;
-    }
-}
-
-function statusPill(status) {
-    const pill = document.createElement("span");
-    pill.className = `status-pill status-${status}`;
-    pill.textContent = status;
-    return pill;
-}
-
-function tableMessage(tbody, columns, message) {
-    const row = document.createElement("tr");
-    const cell = document.createElement("td");
-    cell.colSpan = columns;
-    cell.className = "empty-state";
-    cell.textContent = message;
-    row.append(cell);
-    tbody.replaceChildren(row);
-}
-
-function setView(name) {
-    document.querySelectorAll(".view-section").forEach(section => {
-        section.classList.toggle("d-none", section.id !== `view-${name}`);
-    });
-    document.querySelectorAll("[data-view]").forEach(button => {
-        button.classList.toggle("active", button.dataset.view === name && button.classList.contains("nav-link"));
-    });
-    const heading = {
-        dashboard: "Dashboard",
-        inquiries: "Enquiries",
-        careers: "Career applications",
-        projects: "Projects",
-        blog: "Blog posts",
-        pages: "Page SEO",
-        settings: "Contact settings"
-    }[name];
-    const pageHeading = document.getElementById("pageHeading");
-    pageHeading.textContent = heading;
-    pageHeading.hidden = ["inquiries", "careers", "projects", "blog", "pages", "settings"].includes(name);
-    document.getElementById("sidebar").classList.remove("open");
-
-    if (name === "dashboard") loadDashboard();
-    if (name === "inquiries") loadInquiries();
-    if (name === "careers") loadCareerApplications();
-    if (name === "projects") loadProjects();
-    if (name === "blog") loadBlogPosts();
-    if (name === "pages") loadPages();
-    if (name === "settings") loadSettings();
-}
-
-async function loadDashboard() {
-    const cards = document.getElementById("dashboardCards");
-    cards.replaceChildren(Object.assign(document.createElement("div"), {
-        className: "col-12 stat-card loading-placeholder",
-        textContent: "Loading content summary..."
-    }));
-    try {
-        const { projects, pages, blog, inquiries, careers } = await request("/admin/summary");
-        const values = [
-            ["Published projects", projects.published || 0, "Visible on the public portfolio"],
-            ["Draft projects", projects.draft || 0, "Not shown to public visitors"],
-            ["Managed pages", pages.published || 0, "Page metadata and publication controls"],
-            ["Published articles", blog.published || 0, `${blog.draft || 0} unpublished drafts`],
-            ["Enquiries", Object.values(inquiries || {}).reduce((total, count) => total + count, 0), `${inquiries?.new || 0} new`],
-            ["Career applications", Object.values(careers || {}).reduce((total, count) => total + count, 0), `${careers?.new || 0} new`]
-        ];
-        cards.replaceChildren(...values.map(([label, count, note]) => {
-            const column = document.createElement("div");
-            column.className = "col-md-3";
-            const card = document.createElement("div");
-            card.className = "stat-card";
-            const title = document.createElement("span");
-            title.className = "stat-label";
-            title.textContent = label;
-            const value = document.createElement("strong");
-            value.className = "stat-value";
-            value.textContent = count;
-            const detail = document.createElement("span");
-            detail.className = "stat-note";
-            detail.textContent = note;
-            card.append(title, value, detail);
-            column.append(card);
-            return column;
-        }));
-    } catch (error) {
-        cards.replaceChildren(Object.assign(document.createElement("div"), {
-            className: "col-12 empty-state",
-            textContent: error.message
-        }));
-    }
-}
-
-async function loadInquiries() {
-    const rows = document.getElementById("inquiryRows");
-    tableMessage(rows, 4, "Loading enquiries...");
-    const query = new URLSearchParams({
-        page: String(state.inquiryPage),
-        status: document.getElementById("inquiryStatusFilter").value,
-        search: document.getElementById("inquirySearch").value.trim()
-    });
-    try {
-        const result = await request(`/admin/inquiries?${query}`);
-        state.inquiryPage = result.page;
-        state.inquiryPages = Math.max(1, result.pages);
-        document.getElementById("inquiryPaginationLabel").textContent =
-            `${result.total} enquiries · Page ${result.page} of ${result.pages}`;
-        document.getElementById("inquiriesPrevious").disabled = result.page <= 1;
-        document.getElementById("inquiriesNext").disabled = result.page >= result.pages;
-
-        if (!result.inquiries.length) {
-            tableMessage(rows, 4, "No enquiries match this filter.");
-            return;
-        }
-
-        rows.replaceChildren(...result.inquiries.map(inquiry => {
-            const row = document.createElement("tr");
-            const contact = document.createElement("td");
-            const identity = document.createElement("div");
-            const name = document.createElement("strong");
-            name.textContent = inquiry.name;
-            const phone = document.createElement("div");
-            phone.textContent = inquiry.phone;
-            identity.append(name, phone);
-            const budget = document.createElement("small");
-            budget.className = "d-block text-secondary";
-            budget.textContent = `Budget: ${inquiry.budget || "Not provided"}`;
-            identity.append(budget);
-            if (inquiry.email) {
-                const email = document.createElement("div");
-                email.textContent = inquiry.email;
-                identity.append(email);
-            }
-            if (inquiry.message && inquiry.message !== `Budget: ${inquiry.budget}`) {
-                const message = document.createElement("small");
-                message.className = "d-block text-secondary mt-1";
-                message.textContent = inquiry.message;
-                identity.append(message);
-            }
-            contact.append(identity);
-
-            const source = document.createElement("td");
-            const project = document.createElement("strong");
-            project.textContent = inquiry.project_name || "General enquiry";
-            const sourceLabel = document.createElement("small");
-            sourceLabel.className = "d-block text-secondary";
-            sourceLabel.textContent = `${inquiry.source_form} · ${inquiry.source_page}`;
-            source.append(project, sourceLabel);
-
-            const received = document.createElement("td");
-            received.textContent = new Date(inquiry.submitted_at).toLocaleString();
-
-            const statusCell = document.createElement("td");
-            const status = document.createElement("select");
-            status.className = "form-select form-select-sm";
-            status.setAttribute("aria-label", `Status for enquiry from ${inquiry.name}`);
-            for (const [value, label] of [["new", "New"], ["contacted", "Contacted"], ["closed", "Closed"]]) {
-                const option = document.createElement("option");
-                option.value = value;
-                option.textContent = label;
-                status.append(option);
-            }
-            status.value = inquiry.status;
-            status.addEventListener("change", async () => {
-                status.disabled = true;
-                try {
-                    await request(`/admin/inquiries/${inquiry.id}/status`, {
-                        method: "PATCH",
-                        body: JSON.stringify({ status: status.value })
-                    });
-                    notify("Enquiry status updated.");
-                    await Promise.all([loadInquiries(), loadDashboard()]);
-                } catch (error) {
-                    notify(error.message, true);
-                    await loadInquiries();
-                }
-            });
-            statusCell.append(status);
-            row.append(contact, source, received, statusCell);
-            return row;
-        }));
-    } catch (error) {
-        tableMessage(rows, 4, error.message);
-        document.getElementById("inquiryPaginationLabel").textContent = "Could not load enquiries.";
-    }
-}
-
-async function loadCareerApplications() {
-    const rows = document.getElementById("careerRows");
-    tableMessage(rows, 4, "Loading career applications...");
-    const query = new URLSearchParams({
-        page: String(state.careerPage),
-        status: document.getElementById("careerStatusFilter").value,
-        search: document.getElementById("careerSearch").value.trim()
-    });
-    try {
-        const result = await request(`/admin/careers?${query}`);
-        state.careerPage = result.page;
-        state.careerPages = Math.max(1, result.pages);
-        document.getElementById("careerPaginationLabel").textContent =
-            `${result.total} applications · Page ${result.page} of ${result.pages}`;
-        document.getElementById("careersPrevious").disabled = result.page <= 1;
-        document.getElementById("careersNext").disabled = result.page >= result.pages;
-
-        if (!result.applications.length) {
-            tableMessage(rows, 4, "No applications match this filter.");
-            return;
-        }
-
-        rows.replaceChildren(...result.applications.map(application => {
-            const row = document.createElement("tr");
-            const applicant = document.createElement("td");
-            const name = document.createElement("strong");
-            name.textContent = application.name;
-            const phone = document.createElement("div");
-            phone.textContent = application.phone;
-            applicant.append(name, phone);
-            if (application.email) {
-                const email = document.createElement("div");
-                email.textContent = application.email;
-                applicant.append(email);
-            }
-
-            const details = document.createElement("td");
-            const position = document.createElement("strong");
-            position.textContent = application.applied_position;
-            const qualification = document.createElement("small");
-            qualification.className = "d-block text-secondary";
-            qualification.textContent = `${application.qualification} · ${application.experience}`;
-            const address = document.createElement("small");
-            address.className = "d-block text-secondary";
-            address.textContent = application.address;
-            details.append(position, qualification, address);
-            if (application.resume_url) {
-                let resumeUrl;
-                try {
-                    const parsed = new URL(application.resume_url);
-                    if (parsed.protocol === "https:") resumeUrl = parsed.href;
-                } catch {
-                    resumeUrl = null;
-                }
-                const resume = document.createElement(resumeUrl ? "a" : "small");
-                resume.className = "d-block";
-                resume.textContent = resumeUrl ? "View resume" : "Resume link unavailable";
-                if (resumeUrl) {
-                    resume.href = resumeUrl;
-                    resume.target = "_blank";
-                    resume.rel = "noopener noreferrer";
-                }
-                details.append(resume);
-            }
-            if (application.cover_letter) {
-                const coverLetter = document.createElement("small");
-                coverLetter.className = "d-block text-secondary mt-1";
-                coverLetter.textContent = application.cover_letter;
-                details.append(coverLetter);
-            }
-
-            const received = document.createElement("td");
-            received.textContent = new Date(application.submitted_at).toLocaleString();
-            const statusCell = document.createElement("td");
-            const status = document.createElement("select");
-            status.className = "form-select form-select-sm";
-            status.setAttribute("aria-label", `Status for career application from ${application.name}`);
-            for (const [value, label] of [["new", "New"], ["contacted", "Contacted"], ["closed", "Closed"]]) {
-                const option = document.createElement("option");
-                option.value = value;
-                option.textContent = label;
-                status.append(option);
-            }
-            status.value = application.status;
-            status.addEventListener("change", async () => {
-                status.disabled = true;
-                try {
-                    await request(`/admin/careers/${application.id}/status`, {
-                        method: "PATCH",
-                        body: JSON.stringify({ status: status.value })
-                    });
-                    notify("Career application status updated.");
-                    await Promise.all([loadCareerApplications(), loadDashboard()]);
-                } catch (error) {
-                    notify(error.message, true);
-                    await loadCareerApplications();
-                }
-            });
-            statusCell.append(status);
-            row.append(applicant, details, received, statusCell);
-            return row;
-        }));
-    } catch (error) {
-        tableMessage(rows, 4, error.message);
-        document.getElementById("careerPaginationLabel").textContent = "Could not load career applications.";
-    }
-}
-
-async function loadProjects() {
-    const rows = document.getElementById("projectRows");
-    tableMessage(rows, 5, "Loading projects...");
-    const query = new URLSearchParams({
-        page: String(state.projectPage),
-        status: document.getElementById("projectStatus").value,
-        search: document.getElementById("projectSearch").value.trim()
-    });
-    try {
-        const result = await request(`/admin/projects?${query}`);
-        state.projectPages = Math.max(1, result.pages);
-        document.getElementById("projectPaginationLabel").textContent =
-            result.total ? `Page ${result.page} of ${result.pages} · ${result.total} projects` : "No projects";
-        document.getElementById("projectsPrevious").disabled = result.page <= 1;
-        document.getElementById("projectsNext").disabled = result.page >= result.pages;
-
-        if (!result.projects.length) {
-            tableMessage(rows, 5, "No projects match this filter.");
-            return;
-        }
-
-        rows.replaceChildren(...result.projects.map(project => {
-            const row = document.createElement("tr");
-            const projectCell = document.createElement("td");
-            const identity = document.createElement("div");
-            identity.className = "project-cell";
-            if (project.card_image) {
-                const image = document.createElement("img");
-                image.className = "project-thumb";
-                image.src = project.card_image;
-                image.alt = "";
-                identity.append(image);
-            }
-            const name = document.createElement("div");
-            const strong = document.createElement("strong");
-            strong.textContent = project.name;
-            const slug = document.createElement("small");
-            slug.textContent = project.page_path;
-            name.append(strong, slug);
-            identity.append(name);
-            projectCell.append(identity);
-
-            const location = document.createElement("td");
-            location.textContent = [project.location_label, project.location].filter(Boolean).join(" · ") || "Not set";
-            const status = document.createElement("td");
-            status.append(statusPill(project.status));
-            const updated = document.createElement("td");
-            updated.textContent = new Date(project.updated_at).toLocaleDateString();
-            const actions = document.createElement("td");
-            actions.className = "text-end";
-            const edit = document.createElement("button");
-            edit.className = "btn btn-sm btn-outline-secondary";
-            edit.type = "button";
-            edit.textContent = "Edit";
-            edit.addEventListener("click", () => openProject(project.slug));
-            actions.append(edit);
-            row.append(projectCell, location, status, updated, actions);
-            return row;
-        }));
-    } catch (error) {
-        tableMessage(rows, 5, error.message);
-    }
-}
-
-async function loadBlogPosts() {
-    const rows = document.getElementById("blogRows");
-    tableMessage(rows, 5, "Loading posts...");
-    try {
-        const { posts } = await request("/admin/blog");
-        if (!posts.length) {
-            tableMessage(rows, 5, "No blog posts yet. Create the first post to get started.");
-            return;
-        }
-        rows.replaceChildren(...posts.map(post => {
-            const row = document.createElement("tr");
-            const articleCell = document.createElement("td");
-            const identity = document.createElement("div");
-            identity.className = "project-cell";
-            const image = document.createElement("img");
-            image.className = "project-thumb";
-            image.src = post.featured_image;
-            image.alt = "";
-            const name = document.createElement("div");
-            const title = document.createElement("strong");
-            title.textContent = post.title;
-            const slug = document.createElement("small");
-            slug.textContent = post.slug;
-            name.append(title, slug);
-            identity.append(image, name);
-            articleCell.append(identity);
-
-            const category = document.createElement("td");
-            category.textContent = post.category;
-            const date = document.createElement("td");
-            date.textContent = post.published_at;
-            const status = document.createElement("td");
-            status.append(statusPill(post.status));
-            const actions = document.createElement("td");
-            actions.className = "blog-actions-cell";
-            const edit = document.createElement("button");
-            edit.className = "btn btn-sm blog-action blog-action-edit";
-            edit.type = "button";
-            edit.textContent = "Edit";
-            edit.setAttribute("aria-label", `Edit ${post.title}`);
-            edit.addEventListener("click", () => fillBlogForm(post));
-            const toggle = document.createElement("button");
-            toggle.className = `btn btn-sm blog-action ${post.status === "published" ? "blog-action-unpublish" : "blog-action-publish"}`;
-            toggle.type = "button";
-            toggle.textContent = post.status === "published" ? "Unpublish" : "Publish";
-            toggle.setAttribute("aria-label", `${toggle.textContent} ${post.title}`);
-            toggle.addEventListener("click", () => updateBlogStatus(post, toggle));
-            const remove = document.createElement("button");
-            remove.className = "btn btn-sm blog-action blog-action-delete";
-            remove.type = "button";
-            remove.textContent = "Delete";
-            remove.setAttribute("aria-label", `Delete ${post.title}`);
-            remove.addEventListener("click", () => deleteBlogPost(post, remove));
-            actions.append(edit, toggle, remove);
-            row.append(articleCell, category, date, status, actions);
-            return row;
-        }));
-    } catch (error) {
-        tableMessage(rows, 5, error.message);
-    }
-}
-
-function fillBlogForm(post = null) {
-    const form = document.getElementById("blogForm");
-    form.reset();
-    document.getElementById("blogOriginalSlug").value = post?.slug || "";
-    document.getElementById("blogTitle").value = post?.title || "";
-    document.getElementById("blogSlug").value = post?.slug || "";
-    document.getElementById("blogCategory").value = post?.category || "";
-    document.getElementById("blogPublishedAt").value = post?.published_at || new Date().toISOString().slice(0, 10);
-    document.getElementById("blogExcerpt").value = post?.excerpt || "";
-    document.getElementById("blogContent").value = post?.content || "";
-    document.getElementById("blogFeaturedImage").value = post?.featured_image || "";
-    document.getElementById("blogStatus").value = post?.status || "draft";
-    document.getElementById("blogFormHeading").textContent = post ? "Edit post" : "New post";
-    form.classList.remove("d-none");
-    form.scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-function blogFormPayload(status = document.getElementById("blogStatus").value) {
-    return {
-        slug: document.getElementById("blogSlug").value,
-        title: document.getElementById("blogTitle").value,
-        category: document.getElementById("blogCategory").value,
-        publishedAt: document.getElementById("blogPublishedAt").value,
-        excerpt: document.getElementById("blogExcerpt").value,
-        content: document.getElementById("blogContent").value,
-        featuredImage: document.getElementById("blogFeaturedImage").value,
-        status
-    };
-}
-
-async function updateBlogStatus(post, button) {
-    const status = post.status === "published" ? "draft" : "published";
-    button.disabled = true;
-    button.textContent = status === "published" ? "Publishing..." : "Unpublishing...";
-    try {
-        await request(`/admin/blog/${encodeURIComponent(post.slug)}`, {
-            method: "PUT",
-            body: JSON.stringify({
-                slug: post.slug,
-                title: post.title,
-                excerpt: post.excerpt,
-                content: post.content,
-                category: post.category,
-                featuredImage: post.featured_image,
-                publishedAt: post.published_at,
-                status
-            })
-        });
-        notify(status === "published" ? "Post published." : "Post unpublished.");
-        await Promise.all([loadBlogPosts(), loadDashboard()]);
-    } catch (error) {
-        notify(error.message, true);
-    } finally {
-        button.disabled = false;
-    }
-}
-
-async function deleteBlogPost(post, button) {
-    if (!window.confirm(`Permanently delete "${post.title}"? This cannot be undone.`)) return;
-    button.disabled = true;
-    button.textContent = "Deleting...";
-    try {
-        await request(`/admin/blog/${encodeURIComponent(post.slug)}`, { method: "DELETE" });
-        notify("Post deleted.");
-        if (document.getElementById("blogOriginalSlug").value === post.slug) {
-            document.getElementById("blogForm").classList.add("d-none");
-        }
-        await Promise.all([loadBlogPosts(), loadDashboard()]);
-    } catch (error) {
-        notify(error.message, true);
-    } finally {
-        button.disabled = false;
-    }
-}
-
-function slugFromName(value) {
-    return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-}
-
-function fillProjectForm(project = {}) {
-    const form = document.getElementById("projectForm");
-    form.reset();
-    document.getElementById("projectSlug").value = project.slug || "";
-    document.getElementById("projectUrl").value = project.slug || "";
-    document.getElementById("projectUrl").readOnly = Boolean(project.slug);
-    document.getElementById("projectName").value = project.name || "";
-    document.getElementById("projectCategory").value = project.category || "jaipur";
-    document.getElementById("projectLocationLabel").value = project.location_label || "";
-    document.getElementById("projectBannerLabel").value = project.banner_label || "";
-    document.getElementById("projectLocation").value = project.location || "";
-    document.getElementById("projectSummary").value = project.summary || "";
-    document.getElementById("projectDescription").value = project.description || "";
-    document.getElementById("projectPageTitle").value = project.page_title || "";
-    document.getElementById("projectSeoDescription").value = project.seo_description || "";
-    document.getElementById("projectCardImage").value = project.card_image || "";
-    document.getElementById("projectGallery").value = (project.gallery || []).join("\n");
-    document.getElementById("projectLayout").value = project.layout_image || "";
-    document.getElementById("projectMap").value = project.map_image || "";
-    document.getElementById("projectAmenities").value = (project.amenities || [])
-        .map(amenity => `${amenity.label} | ${amenity.icon}`)
-        .join("\n");
-    document.getElementById("projectVideo").value = project.video_url || "";
-    document.getElementById("projectOrder").value = project.sort_order || 0;
-    document.getElementById("projectFeatured").checked = Boolean(project.featured);
-    document.getElementById("projectPublishStatus").value = project.status || "draft";
-    document.getElementById("projectModalTitle").textContent = project.slug ? "Edit project" : "New project";
-    document.getElementById("deleteProjectButton").classList.toggle("d-none", !project.slug || project.status === "deleted");
-
-    const preview = document.getElementById("previewProjectButton");
-    preview.classList.toggle("d-none", project.status !== "published");
-    preview.href = project.page_path || "#";
-}
-
-async function openProject(slug) {
-    try {
-        const { project } = await request(`/admin/projects/${encodeURIComponent(slug)}`);
-        fillProjectForm(project);
-        modal.show();
-    } catch (error) {
-        notify(error.message, true);
-    }
-}
-
-function projectPayload() {
-    const amenities = document.getElementById("projectAmenities").value
-        .split(/\r?\n/)
-        .map(line => line.trim())
-        .filter(Boolean)
-        .map(line => {
-            const [label, icon = "bi-check-circle"] = line.split("|").map(part => part.trim());
-            return { label, icon };
-        });
-    return {
-        slug: document.getElementById("projectUrl").value.trim(),
-        name: document.getElementById("projectName").value.trim(),
-        category: document.getElementById("projectCategory").value,
-        locationLabel: document.getElementById("projectLocationLabel").value.trim(),
-        bannerLabel: document.getElementById("projectBannerLabel").value.trim(),
-        location: document.getElementById("projectLocation").value.trim(),
-        summary: document.getElementById("projectSummary").value.trim(),
-        description: document.getElementById("projectDescription").value.trim(),
-        pageTitle: document.getElementById("projectPageTitle").value.trim(),
-        seoDescription: document.getElementById("projectSeoDescription").value.trim(),
-        cardImage: document.getElementById("projectCardImage").value.trim(),
-        gallery: document.getElementById("projectGallery").value.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
-        layoutImage: document.getElementById("projectLayout").value.trim(),
-        mapImage: document.getElementById("projectMap").value.trim(),
-        amenities,
-        videoUrl: document.getElementById("projectVideo").value.trim(),
-        featured: document.getElementById("projectFeatured").checked,
-        sortOrder: Number(document.getElementById("projectOrder").value),
-        status: document.getElementById("projectPublishStatus").value
-    };
-}
-
-async function loadPages() {
-    const rows = document.getElementById("pageRows");
-    tableMessage(rows, 4, "Loading pages...");
-    try {
-        const { pages } = await request("/admin/pages");
-        rows.replaceChildren(...pages.map(page => {
-            const row = document.createElement("tr");
-            const label = document.createElement("td");
-            label.textContent = page.label;
-            const path = document.createElement("td");
-            path.textContent = page.path;
-            const status = document.createElement("td");
-            status.append(statusPill(page.status));
-            const action = document.createElement("td");
-            action.className = "text-end";
-            const edit = document.createElement("button");
-            edit.className = "btn btn-sm btn-outline-secondary";
-            edit.type = "button";
-            edit.textContent = "Edit SEO";
-            edit.addEventListener("click", () => {
-                document.getElementById("pageSlug").value = page.slug;
-                document.getElementById("pageFormHeading").textContent = page.label;
-                document.getElementById("pageSeoTitle").value = page.seo_title || "";
-                document.getElementById("pageSeoDescription").value = page.seo_description || "";
-                document.getElementById("pageStatus").value = page.status;
-                const contentFields = document.getElementById("pageContentFields");
-                contentFields.replaceChildren(...Object.entries(page.content || {}).map(([key, value]) => {
-                    const wrapper = document.createElement("div");
-                    wrapper.className = "col-12";
-                    const label = document.createElement("label");
-                    label.className = "form-label";
-                    const input = document.createElement("textarea");
-                    input.className = "form-control";
-                    input.rows = String((value || "").length > 180 ? 4 : 2);
-                    input.maxLength = key.toLowerCase().includes("image") ? 500 : 10000;
-                    input.value = value;
-                    input.dataset.pageContentKey = key;
-                    label.textContent = key.replace(/([A-Z])/g, " $1").replace(/^./, letter => letter.toUpperCase());
-                    label.htmlFor = `page-content-${key}`;
-                    input.id = label.htmlFor;
-                    wrapper.append(label, input);
-                    return wrapper;
-                }));
-                document.getElementById("pageForm").classList.remove("d-none");
-                document.getElementById("pageForm").scrollIntoView({ behavior: "smooth", block: "start" });
-            });
-            action.append(edit);
-            row.append(label, path, status, action);
-            return row;
-        }));
-        if (!pages.length) tableMessage(rows, 4, "No pages are available.");
-    } catch (error) {
-        tableMessage(rows, 4, error.message);
-    }
-}
-
-async function loadSettings() {
-    try {
-        const { settings } = await request("/admin/settings");
-        document.getElementById("officeAddress").value = settings.officeAddress || "";
-        document.getElementById("contactPhone").value = settings.phone || "";
-        document.getElementById("contactWhatsapp").value = settings.whatsapp || "";
-        document.getElementById("contactEmail").value = settings.email || "";
-        document.getElementById("businessHours").value = settings.businessHours || "";
-    } catch (error) {
-        notify(error.message, true);
-    }
-}
-
-document.querySelectorAll("[data-view]").forEach(button => {
-    button.addEventListener("click", () => setView(button.dataset.view));
+addEventListener("hashchange", async () => {
+    if (location.hash === lastHash) return;
+    if (dirty && me && !await sure("Leave without saving?", "The changes on this screen will be lost.", "Leave")) { history.replaceState(null, "", lastHash || "#"); return; }
+    lastHash = location.hash; dirty = false; if (!(D?.kind === "project" && !D.was && lastHash === "#project-")) D = null; openItem = -1; if (dlg.open) dlg.close(); if (!(lastHash === "#project-")) { loading(""); await route(); } scrollTo(0, 0);
 });
-
-document.getElementById("inquiryStatusFilter").addEventListener("change", () => {
-    state.inquiryPage = 1;
-    loadInquiries();
-});
-document.getElementById("inquirySearch").addEventListener("input", () => {
-    window.clearTimeout(state.inquirySearchTimer);
-    state.inquirySearchTimer = window.setTimeout(() => {
-        state.inquiryPage = 1;
-        loadInquiries();
-    }, 250);
-});
-document.getElementById("inquiriesPrevious").addEventListener("click", () => {
-    state.inquiryPage = Math.max(1, state.inquiryPage - 1);
-    loadInquiries();
-});
-document.getElementById("inquiriesNext").addEventListener("click", () => {
-    state.inquiryPage = Math.min(state.inquiryPages, state.inquiryPage + 1);
-    loadInquiries();
-});
-document.getElementById("careerStatusFilter").addEventListener("change", () => {
-    state.careerPage = 1;
-    loadCareerApplications();
-});
-document.getElementById("careerSearch").addEventListener("input", () => {
-    window.clearTimeout(state.careerSearchTimer);
-    state.careerSearchTimer = window.setTimeout(() => {
-        state.careerPage = 1;
-        loadCareerApplications();
-    }, 250);
-});
-document.getElementById("careersPrevious").addEventListener("click", () => {
-    state.careerPage = Math.max(1, state.careerPage - 1);
-    loadCareerApplications();
-});
-document.getElementById("careersNext").addEventListener("click", () => {
-    state.careerPage = Math.min(state.careerPages, state.careerPage + 1);
-    loadCareerApplications();
-});
-
-document.getElementById("loginForm").addEventListener("submit", async event => {
-    event.preventDefault();
-    const errorElement = document.getElementById("loginError");
-    const button = event.currentTarget.querySelector('button[type="submit"]');
-    button.disabled = true;
-    errorElement.textContent = "";
-    try {
-        const { admin } = await request("/auth/login", {
-            method: "POST",
-            body: JSON.stringify({
-                email: document.getElementById("loginEmail").value,
-                password: document.getElementById("loginPassword").value
-            })
-        });
-        document.getElementById("loginPassword").value = "";
-        showAdmin(admin);
-        setView("dashboard");
-    } catch (error) {
-        errorElement.textContent = error.message;
-    } finally {
-        button.disabled = false;
-    }
-});
-
-document.getElementById("logoutButton").addEventListener("click", async () => {
-    try {
-        await request("/auth/logout", { method: "POST" });
-    } catch (error) {
-        notify(error.message, true);
-    } finally {
-        showLogin();
-    }
-});
-
-document.getElementById("newProjectButton").addEventListener("click", () => {
-    fillProjectForm();
-    modal.show();
-});
-
-document.getElementById("newBlogPostButton").addEventListener("click", () => fillBlogForm());
-document.getElementById("cancelBlogEditButton").addEventListener("click", () => {
-    document.getElementById("blogForm").classList.add("d-none");
-});
-document.getElementById("blogForm").addEventListener("submit", async event => {
-    event.preventDefault();
-    const originalSlug = document.getElementById("blogOriginalSlug").value;
-    const button = document.getElementById("saveBlogPostButton");
-    button.disabled = true;
-    button.textContent = "Saving...";
-    try {
-        await request(originalSlug
-            ? `/admin/blog/${encodeURIComponent(originalSlug)}`
-            : "/admin/blog", {
-            method: originalSlug ? "PUT" : "POST",
-            body: JSON.stringify(blogFormPayload())
-        });
-        document.getElementById("blogForm").classList.add("d-none");
-        notify("Post saved.");
-        await Promise.all([loadBlogPosts(), loadDashboard()]);
-    } catch (error) {
-        notify(error.message, true);
-    } finally {
-        button.disabled = false;
-        button.textContent = "Save post";
-    }
-});
-
-document.getElementById("uploadBlogImageButton").addEventListener("click", async event => {
-    const file = document.getElementById("blogUpload").files[0];
-    if (!file) {
-        notify("Choose an image before uploading.", true);
-        return;
-    }
-
-    const button = event.currentTarget;
-    button.disabled = true;
-    button.textContent = "Uploading...";
-    try {
-        const replacePath = document.getElementById("blogReplaceImagePath").value.trim();
-        const { image } = await uploadImage(file, replacePath);
-        document.getElementById("blogFeaturedImage").value = image.url;
-        document.getElementById("blogUpload").value = "";
-        notify("Featured image committed to GitHub. It will be served after the Pages deployment completes.");
-    } catch (error) {
-        notify(error.message, true);
-    } finally {
-        button.disabled = false;
-        button.textContent = "Upload";
-    }
-});
-
-document.getElementById("deleteBlogImageButton").addEventListener("click", event => {
-    deleteImage(document.getElementById("blogDeleteImagePath").value, event.currentTarget);
-});
-
-document.getElementById("projectName").addEventListener("input", event => {
-    if (!document.getElementById("projectSlug").value) {
-        document.getElementById("projectUrl").value = slugFromName(event.target.value);
-    }
-});
-
-document.getElementById("projectForm").addEventListener("submit", async event => {
-    event.preventDefault();
-    const button = document.getElementById("saveProjectButton");
-    button.disabled = true;
-    button.textContent = "Saving...";
-    try {
-        const slug = document.getElementById("projectSlug").value;
-        const endpoint = slug
-            ? `/admin/projects/${encodeURIComponent(slug)}`
-            : "/admin/projects";
-        const { project } = await request(endpoint, {
-            method: slug ? "PUT" : "POST",
-            body: JSON.stringify(projectPayload())
-        });
-        modal.hide();
-        notify("Project saved.");
-        state.projectPage = 1;
-        await Promise.all([loadProjects(), loadDashboard()]);
-        if (project.status === "published") {
-            document.getElementById("previewProjectButton").href = project.page_path;
-        }
-    } catch (error) {
-        notify(error.message, true);
-    } finally {
-        button.disabled = false;
-        button.textContent = "Save project";
-    }
-});
-
-document.getElementById("deleteProjectButton").addEventListener("click", async () => {
-    const slug = document.getElementById("projectSlug").value;
-    if (!slug || !window.confirm("Delete this project from the public portfolio? It can be restored by editing it later.")) return;
-    try {
-        await request(`/admin/projects/${encodeURIComponent(slug)}`, { method: "DELETE" });
-        modal.hide();
-        notify("Project deleted from the public portfolio.");
-        await Promise.all([loadProjects(), loadDashboard()]);
-    } catch (error) {
-        notify(error.message, true);
-    }
-});
-
-document.getElementById("uploadImageButton").addEventListener("click", async event => {
-    const file = document.getElementById("projectUpload").files[0];
-    if (!file) {
-        notify("Choose an image before uploading.", true);
-        return;
-    }
-
-    const button = event.currentTarget;
-    button.disabled = true;
-    button.textContent = "Uploading...";
-    try {
-        const replacePath = document.getElementById("projectReplaceImagePath").value.trim();
-        const { image } = await uploadImage(file, replacePath);
-        const cardImage = document.getElementById("projectCardImage");
-        const gallery = document.getElementById("projectGallery");
-        if (!document.getElementById("addUploadToGallery").checked || !cardImage.value) {
-            cardImage.value = image.url;
-        }
-        if (document.getElementById("addUploadToGallery").checked) {
-            const paths = gallery.value.split(/\r?\n/).map(path => path.trim()).filter(Boolean);
-            paths.push(image.url);
-            gallery.value = paths.join("\n");
-        }
-        document.getElementById("projectUpload").value = "";
-        notify("Image committed to GitHub. It will be served after the Pages deployment completes.");
-    } catch (error) {
-        notify(error.message, true);
-    } finally {
-        button.disabled = false;
-        button.textContent = "Upload image";
-    }
-});
-
-document.getElementById("deleteProjectImageButton").addEventListener("click", event => {
-    deleteImage(document.getElementById("projectDeleteImagePath").value, event.currentTarget);
-});
-
-document.getElementById("projectSearch").addEventListener("input", () => {
-    window.clearTimeout(state.searchTimer);
-    state.searchTimer = window.setTimeout(() => {
-        state.projectPage = 1;
-        loadProjects();
-    }, 250);
-});
-document.getElementById("projectStatus").addEventListener("change", () => {
-    state.projectPage = 1;
-    loadProjects();
-});
-document.getElementById("projectsPrevious").addEventListener("click", () => {
-    if (state.projectPage > 1) {
-        state.projectPage -= 1;
-        loadProjects();
-    }
-});
-document.getElementById("projectsNext").addEventListener("click", () => {
-    if (state.projectPage < state.projectPages) {
-        state.projectPage += 1;
-        loadProjects();
-    }
-});
-
-document.getElementById("pageForm").addEventListener("submit", async event => {
-    event.preventDefault();
-    try {
-        const slug = document.getElementById("pageSlug").value;
-        await request(`/admin/pages/${encodeURIComponent(slug)}`, {
-            method: "PUT",
-            body: JSON.stringify({
-                seoTitle: document.getElementById("pageSeoTitle").value,
-                seoDescription: document.getElementById("pageSeoDescription").value,
-                status: document.getElementById("pageStatus").value,
-                content: Object.fromEntries([...document.querySelectorAll("[data-page-content-key]")]
-                    .map(input => [input.dataset.pageContentKey, input.value]))
-            })
-        });
-        notify("Page settings saved.");
-        document.getElementById("pageForm").classList.add("d-none");
-        await Promise.all([loadPages(), loadDashboard()]);
-    } catch (error) {
-        notify(error.message, true);
-    }
-});
-
-document.getElementById("settingsForm").addEventListener("submit", async event => {
-    event.preventDefault();
-    const button = event.currentTarget.querySelector('button[type="submit"]');
-    button.disabled = true;
-    try {
-        await request("/admin/settings", {
-            method: "PUT",
-            body: JSON.stringify({
-                officeAddress: document.getElementById("officeAddress").value,
-                phone: document.getElementById("contactPhone").value,
-                whatsapp: document.getElementById("contactWhatsapp").value,
-                email: document.getElementById("contactEmail").value,
-                businessHours: document.getElementById("businessHours").value
-            })
-        });
-        notify("Contact details saved.");
-    } catch (error) {
-        notify(error.message, true);
-    } finally {
-        button.disabled = false;
-    }
-});
-
-document.getElementById("sidebarToggle").addEventListener("click", () => {
-    document.getElementById("sidebar").classList.toggle("open");
-});
-
-request("/auth/session")
-    .then(({ admin }) => {
-        showAdmin(admin);
-        setView("dashboard");
-    })
-    .catch(() => showLogin());
+api("auth/session").then(start).catch(e => { if (!me && !$("#pw")) login(); });
+})();

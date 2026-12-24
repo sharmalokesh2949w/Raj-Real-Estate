@@ -8,7 +8,15 @@ const REQUIRED_TABLES = [
     "cms_blog_posts",
     "inquiries",
     "api_rate_limits",
-    "career_applications"
+    "career_applications",
+    "cms_items",
+    "cms_media",
+    "cms_media_chunks",
+    "cms_categories",
+    "cms_built_pages",
+    "cms_redirects",
+    "inquiry_events",
+    "cms_activity"
 ];
 
 function response(body, status) {
@@ -36,7 +44,7 @@ export async function onRequest({ env }) {
         if (missing.length) {
             return response({
                 status: "not_ready",
-                error: "CMS database schema is incomplete. Apply migrations 0001_cms_schema.sql and 0002_career_applications.sql."
+                error: "CMS database schema is incomplete. Apply every file in migrations/ in order."
             }, 503);
         }
         return response({ status: "ok" }, 200);

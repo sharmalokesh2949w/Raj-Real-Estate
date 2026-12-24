@@ -1,99 +1,29 @@
-const cmsPagePaths = new Map([
-    ["/", "/"],
-    ["/index.html", "/"],
-    ["/about", "/about.html"],
-    ["/about.html", "/about.html"],
-    ["/career", "/career.html"],
-    ["/career.html", "/career.html"],
-    ["/contact", "/contact.html"],
-    ["/contact.html", "/contact.html"],
-    ["/projects", "/projects.html"],
-    ["/projects.html", "/projects.html"],
-    ["/privacypolicy", "/privacypolicy.html"],
-    ["/privacypolicy.html", "/privacypolicy.html"],
-    ["/why-us", "/why-us.html"],
-    ["/why-us.html", "/why-us.html"]
-]);
+import { renderSite } from "./_shared/site.js";
 
-function cmsPagePath(pathname) {
-    let decodedPath;
-    try {
-        decodedPath = decodeURIComponent(pathname);
-    } catch {
-        return false;
-    }
-
-    if (decodedPath.includes("\\") ||
-        decodedPath.includes("\0") ||
-        decodedPath.includes("%") ||
-        decodedPath.includes("//") ||
-        decodedPath.split(/[\\/]/).some(segment => segment === "." || segment === "..")) {
-        return false;
-    }
-
-    const normalizedPath = decodedPath.replace(/\/+$/, "").toLowerCase() || "/";
-    return cmsPagePaths.get(normalizedPath) || null;
-}
-
-async function notFound(context) {
-    const page = await context.env.ASSETS.fetch(
-        new Request(new URL("/404.html", context.request.url))
-    );
-    const headers = new Headers(page.headers);
-    headers.set("Cache-Control", "no-store");
-    return new Response(page.body, { status: 404, headers });
+// Previews are public addresses. When PREVIEW_PASSWORD is set, they ask for it (user name: preview).
+async function previewGate(request, env, url) {
+    if (env.GITHUB_ENVIRONMENT !== "preview" || !env.PREVIEW_PASSWORD || !url.hostname.endsWith(".pages.dev")) return null;
+    const sent = request.headers.get("authorization") || "", expected = `Basic ${btoa(`preview:${env.PREVIEW_PASSWORD}`)}`, e = new TextEncoder();
+    const [a, b] = await Promise.all([sent, expected].map(x => crypto.subtle.digest("SHA-256", e.encode(x))));
+    let difference = 0; const x = new Uint8Array(a), y = new Uint8Array(b);
+    for (let i = 0; i < x.length; i += 1) difference |= x[i] ^ y[i];
+    return difference === 0 ? null : new Response("This preview is private.", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="Preview", charset="UTF-8"', "Cache-Control": "no-store" } });
 }
 
 export async function onRequest(context) {
-    const { request, env, next } = context;
-    if (!["GET", "HEAD"].includes(request.method)) return next();
-
-    const url = new URL(request.url);
-    if (/^\/api(?:\/|$)/i.test(url.pathname)) return next();
-
-    const path = cmsPagePath(url.pathname);
-    if (path === false) {
-        return new Response(null, {
-            status: 404,
-            headers: { "Cache-Control": "no-store" }
-        });
-    }
-    if (!path) return next();
-    if (!env.DB) {
-        return new Response("Page publication status is unavailable.", {
-            status: 503,
-            headers: { "Cache-Control": "no-store" }
-        });
-    }
-
-    let page;
-    try {
-        page = await env.DB.prepare(
-            "SELECT status FROM cms_pages WHERE path = ?"
-        ).bind(path).first();
-    } catch (error) {
-        console.error(
-            "CMS page publication check failed:",
-            error instanceof Error ? error.name : "UnknownError"
-        );
-        return new Response("Page publication status is temporarily unavailable.", {
-            status: 503,
-            headers: { "Cache-Control": "no-store" }
-        });
-    }
-
-    if (page && page.status !== "published") {
+    const { request, env, next } = context, url = new URL(request.url);
+    const gate = await previewGate(request, env, url);
+    if (gate) return gate;
+    if (!["GET", "HEAD"].includes(request.method) || /^\/api(?:\/|$)/i.test(url.pathname)) return next();
+    if (env.DB) {
         try {
-            return await notFound(context);
+            const response = await renderSite(context);
+            if (response) return response;
         } catch (error) {
-            console.error(
-                "CMS not-found page could not be served:",
-                error instanceof Error ? error.name : "UnknownError"
-            );
-            return new Response("Page is unavailable.", {
-                status: 503,
-                headers: { "Cache-Control": "no-store" }
-            });
+            // If the database cannot answer, visitors still see how to reach the office.
+            console.error("Page could not be rendered:", error?.name, String(error?.message || "").slice(0, 160));
+            const page = await env.ASSETS.fetch(new Request(new URL("/busy", url))).catch(() => null);
+            return new Response(page?.ok ? page.body : "The website is busy. Please try again in a minute, or call +91 78788 59894.", { status: 503, headers: { "Content-Type": page?.ok ? "text/html; charset=utf-8" : "text/plain; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "60" } });
         }
     }
     return next();

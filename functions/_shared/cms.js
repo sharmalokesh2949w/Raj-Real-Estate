@@ -4,7 +4,6 @@ const SESSION_COOKIE = "raj_cms_session";
 const SESSION_DURATION_SECONDS = 8 * 60 * 60;
 const SESSION_DURATION_MS = SESSION_DURATION_SECONDS * 1000;
 const JSON_BODY_LIMIT = 256 * 1024;
-const UPLOAD_LIMIT = 5 * 1024 * 1024;
 const IMAGE_TYPES = [
     { type: "image/png", extension: "png", signature: bytes =>
         bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value) },
@@ -17,7 +16,6 @@ const IMAGE_TYPES = [
         new TextDecoder().decode(bytes.subarray(0, 4)) === "RIFF" &&
         new TextDecoder().decode(bytes.subarray(8, 12)) === "WEBP" }
 ];
-const PROJECT_CATEGORIES = new Set(["jaipur", "ajmer", "mumbai", "villasinmumbai"]);
 const ALLOWED_BUDGETS = new Set([
     "₹20–40 Lakh",
     "₹40–60 Lakh",
@@ -191,10 +189,10 @@ async function authenticate(request, env) {
     const token = cookieValue(request, SESSION_COOKIE);
     if (!token) return null;
     const session = await env.DB.prepare(`
-        SELECT admins.id, admins.email
+        SELECT admins.id, admins.email, admins.role, admins.name, admins.must_change_password
         FROM cms_sessions
         JOIN admins ON admins.id = cms_sessions.admin_id
-        WHERE cms_sessions.token_hash = ? AND cms_sessions.expires_at > ?
+        WHERE cms_sessions.token_hash = ? AND cms_sessions.expires_at > ? AND admins.active = 1
     `).bind(await hashToken(token), new Date().toISOString()).first();
     return session || null;
 }
@@ -240,104 +238,6 @@ function blogFromRow(row) {
         : row;
 }
 
-function validateBlogPost(body) {
-    const slug = validSlug(body.slug, "Post URL", 100);
-    const status = body.status || "draft";
-    if (!["published", "draft"].includes(status)) {
-        throw new ValidationError("Choose published or unpublished status.");
-    }
-    const publishedAt = text(body.publishedAt, "Publication date", 10, { required: true });
-    const parsedDate = new Date(`${publishedAt}T00:00:00.000Z`);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(publishedAt) ||
-        Number.isNaN(parsedDate.getTime()) ||
-        parsedDate.toISOString().slice(0, 10) !== publishedAt) {
-        throw new ValidationError("Publication date must be a valid calendar date.");
-    }
-    return {
-        slug,
-        title: text(body.title, "Title", 180, { required: true }),
-        excerpt: text(body.excerpt, "Excerpt", 600, { required: true }),
-        content: text(body.content, "Article content", 30000, { required: true }),
-        category: text(body.category, "Category", 80, { required: true }),
-        featuredImage: validImagePath(body.featuredImage, "Featured image", true),
-        publishedAt,
-        status
-    };
-}
-
-function validateProject(body) {
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-        throw new ValidationError("Project details are required.");
-    }
-    const slug = validSlug(body.slug, "Project URL", 80);
-    const status = body.status || "draft";
-    if (!["published", "draft"].includes(status)) {
-        throw new ValidationError("Choose published or unpublished status.");
-    }
-    const category = text(body.category || "jaipur", "Project category", 40, { required: true }).toLowerCase();
-    if (!PROJECT_CATEGORIES.has(category)) {
-        throw new ValidationError("Choose one of the available project listing categories.");
-    }
-    if (!Array.isArray(body.gallery) || body.gallery.length > 30) {
-        throw new ValidationError("Gallery must contain no more than 30 image paths.");
-    }
-    if (!Array.isArray(body.amenities) || body.amenities.length > 50) {
-        throw new ValidationError("Amenities must contain no more than 50 entries.");
-    }
-    const gallery = body.gallery.map((image, index) =>
-        validImagePath(image, `Gallery image ${index + 1}`, true)
-    );
-    const amenities = body.amenities.map((item, index) => {
-        if (!item || typeof item !== "object" || Array.isArray(item)) {
-            throw new ValidationError(`Amenity ${index + 1} is invalid.`);
-        }
-        const label = text(item.label, `Amenity ${index + 1}`, 100, { required: true });
-        const icon = text(item.icon || "bi-check-circle", `Amenity ${index + 1} icon`, 60);
-        if (!/^bi-[a-z0-9-]+$/.test(icon)) {
-            throw new ValidationError(`Amenity ${index + 1} icon is invalid.`);
-        }
-        return { label, icon };
-    });
-    const videoUrl = text(body.videoUrl || "", "Video URL", 500);
-    if (videoUrl) {
-        let parsed;
-        try {
-            parsed = new URL(videoUrl);
-        } catch {
-            throw new ValidationError("Video URL must be a valid YouTube link.");
-        }
-        if (parsed.protocol !== "https:" ||
-            !["youtube.com", "www.youtube.com", "youtu.be", "www.youtube-nocookie.com"].includes(parsed.hostname)) {
-            throw new ValidationError("Video URL must be a valid YouTube link.");
-        }
-    }
-    const sortOrder = Number(body.sortOrder ?? 0);
-    if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 10000) {
-        throw new ValidationError("Display order must be a whole number between 0 and 10000.");
-    }
-    return {
-        slug,
-        name: text(body.name, "Project name", 120, { required: true }),
-        category,
-        locationLabel: text(body.locationLabel || "", "Location label", 120),
-        bannerLabel: text(body.bannerLabel || "", "Banner location label", 160),
-        location: text(body.location || "", "Project location", 240),
-        summary: text(body.summary || "", "Card summary", 600),
-        description: text(body.description || "", "Project description", 10000),
-        pageTitle: text(body.pageTitle || "", "Page title", 200),
-        seoDescription: text(body.seoDescription || "", "SEO description", 320),
-        cardImage: validImagePath(body.cardImage || "", "Card image"),
-        gallery,
-        layoutImage: validImagePath(body.layoutImage || "", "Layout image"),
-        mapImage: validImagePath(body.mapImage || "", "Map image"),
-        amenities,
-        videoUrl,
-        featured: body.featured === true,
-        sortOrder,
-        status
-    };
-}
-
 async function login(request, env) {
     if (!sameOrigin(request)) return json({ error: "A same-origin request is required." }, 403);
     const body = await readJson(request);
@@ -355,7 +255,7 @@ async function login(request, env) {
 
     const admin = await env.DB.prepare(`
         SELECT id, email, password_salt, password_hash
-        FROM admins WHERE email = ? COLLATE NOCASE
+        FROM admins WHERE email = ? COLLATE NOCASE AND active = 1
     `).bind(email).first();
     let valid = false;
     if (admin) {
@@ -405,6 +305,7 @@ async function login(request, env) {
         new Date(now.getTime() + SESSION_DURATION_MS).toISOString(),
         now.toISOString()
     ).run();
+    await env.DB.prepare("UPDATE admins SET last_login_at = ? WHERE id = ?").bind(now.toISOString(), admin.id).run();
     return json(
         { admin: { email: admin.email } },
         200,
@@ -440,412 +341,6 @@ async function logout(request, env) {
             "X-Content-Type-Options": "nosniff"
         }
     });
-}
-
-async function summary(env) {
-    const counts = async table => {
-        const { results = [] } = await env.DB.prepare(
-            `SELECT status, COUNT(*) AS count FROM ${table} GROUP BY status`
-        ).all();
-        return Object.fromEntries(results.map(row => [row.status, Number(row.count)]));
-    };
-    const [projects, pages, blog, inquiries, careers] = await Promise.all([
-        counts("cms_projects"),
-        counts("cms_pages"),
-        counts("cms_blog_posts"),
-        counts("inquiries"),
-        counts("career_applications")
-    ]);
-    return json({ projects, pages, blog, inquiries, careers });
-}
-
-async function listInquiries(url, env) {
-    const pageInput = Number.parseInt(url.searchParams.get("page") || "1", 10) || 1;
-    const status = url.searchParams.get("status") || "all";
-    const search = (url.searchParams.get("search") || "").trim().slice(0, 120);
-    if (!["all", "new", "contacted", "closed"].includes(status)) {
-        return json({ error: "Choose a valid enquiry status filter." }, 400);
-    }
-    const conditions = [];
-    const values = [];
-    if (status !== "all") {
-        conditions.push("status = ?");
-        values.push(status);
-    }
-    if (search) {
-        conditions.push("(name LIKE ? OR phone LIKE ? OR email LIKE ? OR project_name LIKE ?)");
-        values.push(...Array(4).fill(`%${search}%`));
-    }
-    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-    const totalRow = await env.DB.prepare(
-        `SELECT COUNT(*) AS count FROM inquiries ${where}`
-    ).bind(...values).first();
-    const total = Number(totalRow.count);
-    const pages = Math.max(1, Math.ceil(total / 50));
-    const page = Math.min(Math.max(1, pageInput), pages);
-    const { results: inquiries = [] } = await env.DB.prepare(`
-        SELECT id, name, phone, email, message, budget, project_name, source_form, source_page,
-               status, submitted_at
-        FROM inquiries ${where}
-        ORDER BY submitted_at DESC, id DESC
-        LIMIT ? OFFSET ?
-    `).bind(...values, 50, (page - 1) * 50).all();
-    return json({ inquiries, total, page, pages });
-}
-
-async function listCareerApplications(url, env) {
-    const pageInput = Number.parseInt(url.searchParams.get("page") || "1", 10) || 1;
-    const status = url.searchParams.get("status") || "all";
-    const search = (url.searchParams.get("search") || "").trim().slice(0, 120);
-    if (!["all", "new", "contacted", "closed"].includes(status)) {
-        return json({ error: "Choose a valid career application status filter." }, 400);
-    }
-    const conditions = [];
-    const values = [];
-    if (status !== "all") {
-        conditions.push("status = ?");
-        values.push(status);
-    }
-    if (search) {
-        conditions.push("(name LIKE ? OR phone LIKE ? OR email LIKE ? OR applied_position LIKE ?)");
-        values.push(...Array(4).fill(`%${search}%`));
-    }
-    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-    const total = Number((await env.DB.prepare(`
-        SELECT COUNT(*) AS count FROM career_applications ${where}
-    `).bind(...values).first()).count);
-    const pages = Math.max(1, Math.ceil(total / 50));
-    const page = Math.min(Math.max(1, pageInput), pages);
-    const { results: applications = [] } = await env.DB.prepare(`
-        SELECT id, name, phone, email, address, qualification, experience, applied_position,
-               resume_url, cover_letter, status, submitted_at
-        FROM career_applications ${where}
-        ORDER BY submitted_at DESC, id DESC
-        LIMIT ? OFFSET ?
-    `).bind(...values, 50, (page - 1) * 50).all();
-    return json({ applications, total, page, pages });
-}
-
-async function listProjects(url, env) {
-    const pageInput = Number.parseInt(url.searchParams.get("page") || "1", 10) || 1;
-    const pageSize = 10;
-    const search = (url.searchParams.get("search") || "").trim().slice(0, 120);
-    const requestedStatus = url.searchParams.get("status") || "all";
-    const status = ["all", "published", "draft", "deleted"].includes(requestedStatus)
-        ? requestedStatus
-        : "all";
-    const conditions = [];
-    const values = [];
-    if (status !== "all") {
-        conditions.push("status = ?");
-        values.push(status);
-    } else {
-        conditions.push("status != 'deleted'");
-    }
-    if (search) {
-        conditions.push("(name LIKE ? OR location LIKE ? OR slug LIKE ?)");
-        values.push(`%${search}%`, `%${search}%`, `%${search}%`);
-    }
-    const where = `WHERE ${conditions.join(" AND ")}`;
-    const total = Number((await env.DB.prepare(`
-        SELECT COUNT(*) AS count FROM cms_projects ${where}
-    `).bind(...values).first()).count);
-    const pages = Math.ceil(total / pageSize);
-    const page = Math.max(1, Math.min(pageInput, Math.max(1, pages)));
-    const { results = [] } = await env.DB.prepare(`
-        SELECT slug, name, category, location_label, banner_label, location, summary, description,
-               page_title, seo_description, card_image, gallery_json, layout_image, map_image,
-               amenities_json, video_url, page_path, featured, sort_order, status, updated_at
-        FROM cms_projects ${where}
-        ORDER BY sort_order ASC, name COLLATE NOCASE ASC LIMIT ? OFFSET ?
-    `).bind(...values, pageSize, (page - 1) * pageSize).all();
-    return json({
-        projects: results.map(projectFromRow),
-        page,
-        pageSize,
-        total,
-        pages
-    });
-}
-
-async function putPage(slug, body, env) {
-    const seoTitle = text(body.seoTitle, "SEO title", 200, { required: true });
-    const seoDescription = text(body.seoDescription || "", "SEO description", 320);
-    if (!["published", "draft"].includes(body.status)) {
-        throw new ValidationError("Choose published or unpublished status.");
-    }
-    const existing = await env.DB.prepare(`
-        SELECT content_json FROM cms_pages WHERE slug = ?
-    `).bind(slug).first();
-    if (!existing) return json({ error: "Page not found." }, 404);
-    const content = JSON.parse(existing.content_json);
-    if (body.content !== undefined) {
-        if (!body.content || typeof body.content !== "object" || Array.isArray(body.content)) {
-            throw new ValidationError("Page content must be a set of text fields.");
-        }
-        const keys = Object.keys(body.content);
-        if (keys.length > 80) throw new ValidationError("Too many editable page fields.");
-        for (const key of keys) {
-            if (!Object.hasOwn(content, key)) {
-                throw new ValidationError("An unknown page content field was submitted.");
-            }
-            const value = text(body.content[key], "Page content", 10000);
-            content[key] = key.toLowerCase().includes("image")
-                ? validImagePath(value, "Page image")
-                : value;
-        }
-        if (new TextEncoder().encode(JSON.stringify(content)).length > 64000) {
-            throw new ValidationError("Page content is too large to save.");
-        }
-    }
-    await env.DB.prepare(`
-        UPDATE cms_pages
-        SET seo_title = ?, seo_description = ?, content_json = ?, status = ?, updated_at = ?
-        WHERE slug = ?
-    `).bind(
-        seoTitle,
-        seoDescription,
-        JSON.stringify(content),
-        body.status,
-        new Date().toISOString(),
-        slug
-    ).run();
-    const page = await env.DB.prepare(`
-        SELECT slug, path, label, title, seo_title, seo_description, content_json, status, updated_at
-        FROM cms_pages WHERE slug = ?
-    `).bind(slug).first();
-    return json({ page: pageFromRow(page) });
-}
-
-function githubConfiguration(env) {
-    const owner = env.GITHUB_OWNER;
-    const repo = env.GITHUB_REPO;
-    const branch = env.GITHUB_BRANCH;
-    const isPreview = env.GITHUB_ENVIRONMENT === "preview";
-    const isProduction = env.GITHUB_ENVIRONMENT === "production";
-    const directory = env.GITHUB_UPLOAD_DIR || "uploads";
-    if (!env.GITHUB_TOKEN || !owner || !repo || !branch ||
-        (!isPreview && !isProduction) ||
-        (isPreview && branch.toLowerCase() === "main") ||
-        (isProduction && branch.toLowerCase() !== "main") ||
-        !/^[A-Za-z0-9_.-]+$/.test(owner) ||
-        !/^[A-Za-z0-9_.-]+$/.test(repo) ||
-        !/^[A-Za-z0-9_./-]+$/.test(branch) ||
-        directory !== "uploads") {
-        return null;
-    }
-    return { owner, repo, branch, directory, token: env.GITHUB_TOKEN };
-}
-
-function uploadPath(value) {
-    if (typeof value !== "string" || !/^\/uploads\/[A-Za-z0-9._-]+\.(?:png|jpe?g|gif|webp)$/i.test(value) ||
-        value.includes("..")) {
-        throw new ValidationError("The upload path must point to an image in /uploads/.");
-    }
-    return value.slice(1);
-}
-
-function githubUrl(config, filePath) {
-    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
-    return `https://api.github.com/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${encodedPath}`;
-}
-
-async function githubRequest(config, filePath, method, body = undefined) {
-    const url = new URL(githubUrl(config, filePath));
-    if (method === "GET") url.searchParams.set("ref", config.branch);
-    return fetch(url, {
-        method,
-        headers: {
-            Accept: "application/vnd.github+json",
-            Authorization: `Bearer ${config.token}`,
-            "X-GitHub-Api-Version": "2022-11-28",
-            ...(body ? { "Content-Type": "application/json" } : {})
-        },
-        ...(body ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(20000)
-    });
-}
-
-function githubFailure(status, headers) {
-    if (status === 429 ||
-        (status === 403 && headers?.get("x-ratelimit-remaining") === "0")) {
-        return json({ error: "GitHub API rate limit reached. Try again later." }, 503);
-    }
-    if (status === 401 || status === 403) {
-        return json({ error: "GitHub rejected the upload credentials or repository permissions." }, 502);
-    }
-    if (status === 404) return json({ error: "The GitHub image or configured repository was not found." }, 404);
-    if (status === 409 || status === 422) {
-        return json({ error: "GitHub could not update that image. Refresh the image and try again." }, 409);
-    }
-    return json({ error: "GitHub image storage is temporarily unavailable." }, 502);
-}
-
-function base64(bytes) {
-    let binary = "";
-    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-    }
-    return btoa(binary);
-}
-
-async function uploadImage(request, env) {
-    const config = githubConfiguration(env);
-    if (!config) return json({ error: "GitHub image storage is not configured." }, 503);
-    let form;
-    try {
-        form = await request.formData();
-    } catch {
-        return json({ error: "Choose an image to upload." }, 400);
-    }
-    const file = form.get("image");
-    if (!file || typeof file.arrayBuffer !== "function" || file.size < 1) {
-        return json({ error: "Choose an image to upload." }, 400);
-    }
-    if (file.size > UPLOAD_LIMIT) {
-        return json({ error: "The image must be 5 MB or smaller." }, 413);
-    }
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const imageType = IMAGE_TYPES.find(candidate => candidate.signature(bytes));
-    if (!imageType) {
-        return json({ error: "Upload a valid PNG, JPEG, GIF, or WebP image." }, 400);
-    }
-    const fileExtension = typeof file.name === "string"
-        ? file.name.split(".").pop()?.toLowerCase()
-        : "";
-    const acceptedExtensions = imageType.extension === "jpg"
-        ? ["jpg", "jpeg"]
-        : [imageType.extension];
-    if (!acceptedExtensions.includes(fileExtension)) {
-        return json({
-            error: "The image filename extension must match its PNG, JPEG, GIF, or WebP content."
-        }, 400);
-    }
-
-    const requestedPath = form.get("replacePath");
-    let filename;
-    let sha;
-    if (requestedPath) {
-        try {
-            filename = uploadPath(requestedPath);
-        } catch (error) {
-            return json({ error: error.message }, 400);
-        }
-        if (filename.split(".").pop().toLowerCase() !== imageType.extension &&
-            !(imageType.extension === "jpg" && filename.toLowerCase().endsWith(".jpeg"))) {
-            return json({ error: "Replacement image type must match the existing file extension." }, 400);
-        }
-        let existing;
-        try {
-            existing = await githubRequest(config, filename, "GET");
-        } catch (error) {
-            console.error("GitHub image lookup failed:", error.name);
-            return json({ error: "GitHub image storage is temporarily unavailable." }, 502);
-        }
-        if (existing.status === 404) {
-            return json({ error: "The image to replace was not found." }, 404);
-        }
-        if (!existing.ok) return githubFailure(existing.status, existing.headers);
-        let content;
-        try {
-            content = await existing.json();
-        } catch (error) {
-            console.error("GitHub image metadata could not be read:", error.name);
-            return json({ error: "GitHub image storage returned invalid metadata." }, 502);
-        }
-        if (typeof content?.sha !== "string" || !content.sha) {
-            return json({ error: "GitHub image storage returned invalid metadata." }, 502);
-        }
-        sha = content.sha;
-    } else {
-        const random = base64Url(crypto.getRandomValues(new Uint8Array(18)));
-        filename = `${config.directory}/${random}.${imageType.extension}`;
-    }
-
-    const payload = {
-        message: `${requestedPath ? "Update" : "Upload"} CMS image ${filename.slice(config.directory.length + 1)}`,
-        content: base64(bytes),
-        branch: config.branch,
-        ...(sha ? { sha } : {})
-    };
-    let response;
-    try {
-        response = await githubRequest(config, filename, "PUT", payload);
-    } catch (error) {
-        console.error("GitHub image write failed:", error.name);
-        return json({ error: "GitHub image storage is temporarily unavailable." }, 502);
-    }
-    if (!response.ok) return githubFailure(response.status, response.headers);
-    return json({
-        image: {
-            url: `/${filename}`,
-            contentType: imageType.type,
-            size: bytes.length
-        }
-    }, 201);
-}
-
-async function deleteImage(path, env) {
-    let filePath;
-    try {
-        filePath = uploadPath(path);
-    } catch (error) {
-        return json({ error: error.message }, 400);
-    }
-    const referenced = await Promise.all([
-        env.DB.prepare(`
-            SELECT card_image, gallery_json, layout_image, map_image
-            FROM cms_projects
-        `).all(),
-        env.DB.prepare("SELECT featured_image FROM cms_blog_posts").all(),
-        env.DB.prepare("SELECT content_json FROM cms_pages").all()
-    ]);
-    const needle = `/${filePath}`;
-    const projectRows = referenced[0].results || [];
-    const blogRows = referenced[1].results || [];
-    const pageRows = referenced[2].results || [];
-    const isUsed = projectRows.some(row =>
-        row.card_image === needle || row.layout_image === needle || row.map_image === needle ||
-        String(row.gallery_json).includes(needle)
-    ) || blogRows.some(row => row.featured_image === needle) ||
-        pageRows.some(row => String(row.content_json).includes(needle));
-    if (isUsed) {
-        return json({ error: "This image is still referenced by CMS content. Remove its references before deleting it." }, 409);
-    }
-    const config = githubConfiguration(env);
-    if (!config) return json({ error: "GitHub image storage is not configured." }, 503);
-    let existing;
-    try {
-        existing = await githubRequest(config, filePath, "GET");
-    } catch (error) {
-        console.error("GitHub image lookup failed:", error.name);
-        return json({ error: "GitHub image storage is temporarily unavailable." }, 502);
-    }
-    if (existing.status === 404) return json({ error: "Image not found." }, 404);
-    if (!existing.ok) return githubFailure(existing.status, existing.headers);
-    let content;
-    try {
-        content = await existing.json();
-    } catch (error) {
-        console.error("GitHub image metadata could not be read:", error.name);
-        return json({ error: "GitHub image storage returned invalid metadata." }, 502);
-    }
-    if (typeof content?.sha !== "string" || !content.sha) {
-        return json({ error: "GitHub image storage returned invalid metadata." }, 502);
-    }
-    let response;
-    try {
-        response = await githubRequest(config, filePath, "DELETE", {
-            message: `Delete unused CMS image ${filePath.slice(config.directory.length + 1)}`,
-            sha: content.sha,
-            branch: config.branch
-        });
-    } catch (error) {
-        console.error("GitHub image deletion failed:", error.name);
-        return json({ error: "GitHub image storage is temporarily unavailable." }, 502);
-    }
-    if (!response.ok) return githubFailure(response.status, response.headers);
-    return json(null, 204);
 }
 
 async function handlePublicApi(request, url, env, segments) {
@@ -898,7 +393,7 @@ async function handlePublicApi(request, url, env, segments) {
         if (segments[1] === "blog" && segments.length === 2) {
             const { results = [] } = await env.DB.prepare(`
                 SELECT slug, title, excerpt, content, category, featured_image, published_at
-                FROM cms_blog_posts WHERE status = 'published'
+                FROM cms_blog_posts WHERE status = 'published' AND archived_at = ''
                 ORDER BY published_at DESC, title COLLATE NOCASE ASC
             `).all();
             return json({ posts: results.map(blogFromRow) });
@@ -912,238 +407,6 @@ async function handlePublicApi(request, url, env, segments) {
                 ? json({ post: blogFromRow(post) })
                 : json({ error: "Blog post not found." }, 404);
         }
-    }
-    return null;
-}
-
-async function handleAdminApi(request, url, env, segments) {
-    const method = request.method;
-    if (segments.length === 2 && segments[1] === "summary" && method === "GET") {
-        return summary(env);
-    }
-    if (segments.length === 2 && segments[1] === "inquiries" && method === "GET") {
-        return listInquiries(url, env);
-    }
-    if (segments.length === 2 && segments[1] === "careers" && method === "GET") {
-        return listCareerApplications(url, env);
-    }
-    if (segments.length === 4 && segments[1] === "careers" &&
-        segments[3] === "status" && method === "PATCH") {
-        const id = /^\d+$/.test(segments[2]) ? Number(segments[2]) : NaN;
-        const body = await readJson(request);
-        if (!Number.isSafeInteger(id) || id < 1 ||
-            !["new", "contacted", "closed"].includes(body.status)) {
-            return json({ error: "Choose a valid career application status." }, 400);
-        }
-        const result = await env.DB.prepare(
-            "UPDATE career_applications SET status = ? WHERE id = ?"
-        ).bind(body.status, id).run();
-        return result.meta.changes
-            ? json({ success: true })
-            : json({ error: "Career application not found." }, 404);
-    }
-    if (segments.length === 4 && segments[1] === "inquiries" &&
-        segments[3] === "status" && method === "PATCH") {
-        const id = /^\d+$/.test(segments[2]) ? Number(segments[2]) : NaN;
-        const body = await readJson(request);
-        if (!Number.isSafeInteger(id) || id < 1 ||
-            !["new", "contacted", "closed"].includes(body.status)) {
-            return json({ error: "Choose a valid enquiry status." }, 400);
-        }
-        const result = await env.DB.prepare(
-            "UPDATE inquiries SET status = ? WHERE id = ?"
-        ).bind(body.status, id).run();
-        return result.meta.changes
-            ? json({ success: true })
-            : json({ error: "Enquiry not found." }, 404);
-    }
-    if (segments.length === 2 && segments[1] === "blog" && method === "GET") {
-        const { results = [] } = await env.DB.prepare(`
-            SELECT slug, title, excerpt, content, category, featured_image, published_at,
-                   status, created_at, updated_at
-            FROM cms_blog_posts ORDER BY updated_at DESC, title COLLATE NOCASE ASC
-        `).all();
-        return json({ posts: results.map(blogFromRow) });
-    }
-    if (segments.length === 2 && segments[1] === "blog" && method === "POST") {
-        const post = validateBlogPost(await readJson(request));
-        if (await env.DB.prepare("SELECT 1 FROM cms_blog_posts WHERE slug = ?")
-            .bind(post.slug).first()) {
-            return json({ error: "That post URL is already in use." }, 409);
-        }
-        const now = new Date().toISOString();
-        await env.DB.prepare(`
-            INSERT INTO cms_blog_posts
-                (slug, title, excerpt, content, category, featured_image, published_at,
-                 status, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).bind(
-            post.slug, post.title, post.excerpt, post.content, post.category,
-            post.featuredImage, post.publishedAt, post.status, now, now
-        ).run();
-        return json({
-            post: blogFromRow(await env.DB.prepare("SELECT * FROM cms_blog_posts WHERE slug = ?")
-                .bind(post.slug).first())
-        }, 201);
-    }
-    if (segments.length === 3 && segments[1] === "blog" && method === "PUT") {
-        const post = validateBlogPost(await readJson(request));
-        if (!await env.DB.prepare("SELECT 1 FROM cms_blog_posts WHERE slug = ?")
-            .bind(segments[2]).first()) {
-            return json({ error: "Blog post not found." }, 404);
-        }
-        if (post.slug !== segments[2] &&
-            await env.DB.prepare("SELECT 1 FROM cms_blog_posts WHERE slug = ?")
-                .bind(post.slug).first()) {
-            return json({ error: "That post URL is already in use." }, 409);
-        }
-        await env.DB.prepare(`
-            UPDATE cms_blog_posts SET
-                slug = ?, title = ?, excerpt = ?, content = ?, category = ?,
-                featured_image = ?, published_at = ?, status = ?, updated_at = ?
-            WHERE slug = ?
-        `).bind(
-            post.slug, post.title, post.excerpt, post.content, post.category,
-            post.featuredImage, post.publishedAt, post.status,
-            new Date().toISOString(), segments[2]
-        ).run();
-        return json({
-            post: blogFromRow(await env.DB.prepare("SELECT * FROM cms_blog_posts WHERE slug = ?")
-                .bind(post.slug).first())
-        });
-    }
-    if (segments.length === 3 && segments[1] === "blog" && method === "DELETE") {
-        const result = await env.DB.prepare("DELETE FROM cms_blog_posts WHERE slug = ?")
-            .bind(segments[2]).run();
-        return result.meta.changes
-            ? new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
-            : json({ error: "Blog post not found." }, 404);
-    }
-    if (segments.length === 2 && segments[1] === "projects" && method === "GET") {
-        return listProjects(url, env);
-    }
-    if (segments.length === 2 && segments[1] === "projects" && method === "POST") {
-        const project = validateProject(await readJson(request));
-        if (await env.DB.prepare("SELECT 1 FROM cms_projects WHERE slug = ?")
-            .bind(project.slug).first()) {
-            return json({ error: "That project URL is already in use." }, 409);
-        }
-        const now = new Date().toISOString();
-        await env.DB.prepare(`
-            INSERT INTO cms_projects (
-                slug, name, category, location_label, banner_label, location, summary, description,
-                page_title, seo_description, card_image, gallery_json, layout_image, map_image,
-                amenities_json, video_url, page_path, featured, sort_order, status, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).bind(
-            project.slug, project.name, project.category, project.locationLabel,
-            project.bannerLabel, project.location, project.summary, project.description,
-            project.pageTitle, project.seoDescription, project.cardImage,
-            JSON.stringify(project.gallery), project.layoutImage, project.mapImage,
-            JSON.stringify(project.amenities), project.videoUrl,
-            `/projects/${project.slug}.html`, Number(project.featured),
-            project.sortOrder, project.status, now
-        ).run();
-        const row = await env.DB.prepare(`
-            SELECT slug, name, category, location_label, banner_label, location, summary, description,
-                   page_title, seo_description, card_image, gallery_json, layout_image, map_image,
-                   amenities_json, video_url, page_path, featured, sort_order, status, updated_at
-            FROM cms_projects WHERE slug = ?
-        `).bind(project.slug).first();
-        return json({ project: projectFromRow(row) }, 201);
-    }
-    if (segments.length === 3 && segments[1] === "projects" && method === "GET") {
-        const row = await env.DB.prepare(`
-            SELECT slug, name, category, location_label, banner_label, location, summary, description,
-                   page_title, seo_description, card_image, gallery_json, layout_image, map_image,
-                   amenities_json, video_url, page_path, featured, sort_order, status, updated_at
-            FROM cms_projects WHERE slug = ?
-        `).bind(segments[2]).first();
-        return row ? json({ project: projectFromRow(row) }) : json({ error: "Project not found." }, 404);
-    }
-    if (segments.length === 3 && segments[1] === "projects" && method === "PUT") {
-        const project = validateProject({ ...(await readJson(request)), slug: segments[2] });
-        if (!await env.DB.prepare("SELECT 1 FROM cms_projects WHERE slug = ?")
-            .bind(segments[2]).first()) {
-            return json({ error: "Project not found." }, 404);
-        }
-        await env.DB.prepare(`
-            UPDATE cms_projects SET
-                name = ?, category = ?, location_label = ?, banner_label = ?, location = ?, summary = ?,
-                description = ?, page_title = ?, seo_description = ?, card_image = ?, gallery_json = ?,
-                layout_image = ?, map_image = ?, amenities_json = ?, video_url = ?, featured = ?,
-                sort_order = ?, status = ?, updated_at = ?
-            WHERE slug = ?
-        `).bind(
-            project.name, project.category, project.locationLabel, project.bannerLabel,
-            project.location, project.summary, project.description, project.pageTitle,
-            project.seoDescription, project.cardImage, JSON.stringify(project.gallery),
-            project.layoutImage, project.mapImage, JSON.stringify(project.amenities),
-            project.videoUrl, Number(project.featured), project.sortOrder,
-            project.status, new Date().toISOString(), project.slug
-        ).run();
-        const row = await env.DB.prepare(`
-            SELECT slug, name, category, location_label, banner_label, location, summary, description,
-                   page_title, seo_description, card_image, gallery_json, layout_image, map_image,
-                   amenities_json, video_url, page_path, featured, sort_order, status, updated_at
-            FROM cms_projects WHERE slug = ?
-        `).bind(project.slug).first();
-        return json({ project: projectFromRow(row) });
-    }
-    if (segments.length === 3 && segments[1] === "projects" && method === "DELETE") {
-        const result = await env.DB.prepare(`
-            UPDATE cms_projects SET status = 'deleted', updated_at = ?
-            WHERE slug = ? AND status != 'deleted'
-        `).bind(new Date().toISOString(), segments[2]).run();
-        return result.meta.changes
-            ? new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } })
-            : json({ error: "Project not found." }, 404);
-    }
-    if (segments.length === 2 && segments[1] === "pages" && method === "GET") {
-        const { results = [] } = await env.DB.prepare(`
-            SELECT slug, path, label, title, seo_title, seo_description, content_json, status, updated_at
-            FROM cms_pages ORDER BY label COLLATE NOCASE ASC
-        `).all();
-        return json({ pages: results.map(pageFromRow) });
-    }
-    if (segments.length === 3 && segments[1] === "pages" && method === "PUT") {
-        return putPage(segments[2], await readJson(request), env);
-    }
-    if (segments.length === 2 && segments[1] === "settings" && method === "GET") {
-        const { results = [] } = await env.DB.prepare("SELECT key, value FROM cms_settings").all();
-        return json({ settings: Object.fromEntries(results.map(row => [row.key, row.value])) });
-    }
-    if (segments.length === 2 && segments[1] === "settings" && method === "PUT") {
-        const body = await readJson(request);
-        const fields = {
-            officeAddress: ["Office address", 500],
-            phone: ["Phone number", 40],
-            whatsapp: ["WhatsApp number", 40],
-            email: ["Contact email", 160],
-            businessHours: ["Business hours", 160]
-        };
-        for (const [key, [label, maxLength]] of Object.entries(fields)) {
-            const value = text(body[key] || "", label, maxLength);
-            if (key === "email" && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
-                throw new ValidationError("Contact email must be valid.");
-            }
-            if (["phone", "whatsapp"].includes(key) && value && !/^[+0-9()\-\s]{6,40}$/.test(value)) {
-                throw new ValidationError(`${label} contains unsupported characters.`);
-            }
-            await env.DB.prepare(`
-                INSERT INTO cms_settings (key, value, updated_at) VALUES (?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-            `).bind(key, value, new Date().toISOString()).run();
-        }
-        const { results = [] } = await env.DB.prepare("SELECT key, value FROM cms_settings").all();
-        return json({ settings: Object.fromEntries(results.map(row => [row.key, row.value])) });
-    }
-    if (segments.length === 2 && segments[1] === "uploads" && method === "POST") {
-        return uploadImage(request, env);
-    }
-    if (segments.length === 2 && segments[1] === "uploads" && method === "DELETE") {
-        const body = await readJson(request);
-        return deleteImage(body.path, env);
     }
     return null;
 }
@@ -1171,19 +434,8 @@ export async function handleCmsRequest(request, env) {
         if (publicResponse) return publicResponse;
         if (segments[0] !== "admin") return json({ error: "CMS endpoint not found." }, 404);
 
-        if (!sameOrigin(request) && !["GET", "HEAD"].includes(request.method)) {
-            return json({ error: "A same-origin request is required." }, 403);
-        }
-        if (!await authenticate(request, env)) {
-            const token = cookieValue(request, SESSION_COOKIE);
-            return json(
-                { error: "Authentication required." },
-                401,
-                token ? { "Set-Cookie": cookie("", 0) } : {}
-            );
-        }
-        const adminResponse = await handleAdminApi(request, url, env, segments);
-        return adminResponse || json({ error: "CMS endpoint not found." }, 404);
+        // Signed-in requests are served by functions/api/cms/admin, which checks the role on every route.
+        return json({ error: "CMS endpoint not found." }, 404);
     } catch (error) {
         if (error instanceof ValidationError) return json({ error: error.message }, 400);
         if (schemaNotReady(error)) {
@@ -1230,4 +482,7 @@ export async function checkInquiryRateLimit(request, env, routeName) {
     }, 429, { "Retry-After": String(retryAfter) });
 }
 
-export { ALLOWED_BUDGETS, IMAGE_TYPES, json, readJson, text, validImagePath };
+export {
+    ALLOWED_BUDGETS, IMAGE_TYPES, authenticate, base64Url, bytesToHex, cookieValue, hashToken, json, readJson,
+    sameOrigin, schemaNotReady, SESSION_COOKIE, text, validImagePath, verifyPassword
+};

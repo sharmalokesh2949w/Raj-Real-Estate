@@ -3,7 +3,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
-const { publicDirectories, rootFiles } = require("../scripts/build-pages");
+const { onlyFiles, publicDirectories, rootFiles } = require("../scripts/build-pages");
 const { parseProjectStaticImages } = require("../cms/project-static-images");
 const { classifyImportRows, projectStaticImages, tables } =
     require("../scripts/migrate-sqlite-to-d1");
@@ -23,11 +23,11 @@ function publicSourceFiles() {
     const files = rootFiles
         .map(relativePath => path.join(root, relativePath))
         .filter(filePath => fs.existsSync(filePath));
-    files.push(path.join(root, "cms", "project-template.html"));
     for (const [directory, extensions] of Object.entries(publicDirectories)) {
         files.push(...collectFiles(path.join(root, directory)).filter(filePath =>
             extensions.has(path.extname(filePath).toLowerCase()) &&
-            !path.basename(filePath).startsWith(".")
+            !path.basename(filePath).startsWith(".") &&
+            (!onlyFiles[directory] || onlyFiles[directory].has(path.basename(filePath)))
         ));
     }
     return files;
@@ -64,27 +64,8 @@ test("Pages output contains every allowlisted asset and excludes private reposit
         ), `${relativePath} contains no private path segment`);
     }
 
-    for (const requiredPath of [
-        "index.html",
-        "about.html",
-        "why-us.html",
-        "projects.html",
-        "career.html",
-        "contact.html",
-        "blog.html",
-        "blog-post.html",
-        "privacypolicy.html",
-        "projects/heritage.html",
-        "projects/navimumbai.html",
-        "Propertys/index.html",
-        "Propertys/images/sanklap 1.jpeg",
-        "admin/index.html",
-        "cms/project-template.html",
-        "_redirects",
-        "CNAME"
-    ]) {
-        assert.ok(outputNames.has(requiredPath), `${requiredPath} is in Pages output`);
-    }
+    for (const requiredPath of ["404.html", "busy.html", "admin/index.html", "js/app.js", "css/site.css", "_routes.json", "_headers", "CNAME"]) assert.ok(outputNames.has(requiredPath), `${requiredPath} is in Pages output`);
+    for (const retired of ["index.html", "contact.html", "js/site.js", "Propertys/index.html"]) assert.ok(!outputNames.has(retired), `${retired} is no longer published`);
     const adminClient = fs.readFileSync(path.join(output, "admin", "admin.js"), "utf8");
     assert.doesNotMatch(adminClient, /GITHUB_TOKEN|api\.github\.com|Authorization\s*:/i);
 });

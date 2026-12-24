@@ -1,0 +1,1 @@
+{ "version": 1, "include": ["/*"], "exclude": ["/images/*", "/css/*", "/js/*", "/fonts/*", "/files/*", "/uploads/*"] }
