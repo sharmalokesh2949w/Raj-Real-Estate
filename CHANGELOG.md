@@ -12,6 +12,8 @@
 
 **Content.** Bhumija Sunrise added and live. Happy Greenova City added as a draft on hold. Unsupported claims and the expired offer removed. Old testimonials are drafts until consent is recorded.
 
+**Tracking.** Both sets of Analytics and Meta Pixel IDs are in the settings, and each event is sent once to each ID. Tag Manager `GTM-K7742G7F` stays. `GTM-WCNCQXW5` is published but empty, so it is not loaded; it can be added in SEO and redirects.
+
 **Retired.** The unused Node server (`server.js`, `routes/`) and its tests, the image upload to GitHub, and the old static pages, which stay in the repository but are no longer published. `.env` and `node_modules` are no longer tracked.
 
 ## Order for going live

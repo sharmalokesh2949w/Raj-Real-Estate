@@ -54,7 +54,7 @@ export async function onRequestPost(context) {
         if (lead.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(lead.email)) throw new ValidationError("Enter a valid email address.");
         if (lead.budget && !ALLOWED_BUDGETS.has(lead.budget)) throw new ValidationError("Choose a valid budget.");
         if (current && !lead.consentText) throw new ValidationError("Tick the box so we may contact you.");
-        if (current && !await passedTurnstile(env, short(body.turnstile, 4000), request)) return json({ success: false, error: "The security check did not finish. Please try again.", retry: true }, 400);
+        if (!await passedTurnstile(env, short(body.turnstile, 4000), request)) return json({ success: false, error: "The security check did not finish. Please try again.", retry: true }, 400);
     } catch (error) {
         if (error instanceof ValidationError) return json({ success: false, error: error.message }, 400);
         return json({ success: false, error: "Enquiry details are invalid." }, 400);

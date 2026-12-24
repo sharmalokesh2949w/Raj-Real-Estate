@@ -4,7 +4,8 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 const cfg = JSON.parse($("#cfg").textContent), dlg = $("#dlg"), zoom = $("#zoom");
 const store = (kind, key, value) => { try { if (value === undefined) return kind.getItem(key); kind.setItem(key, value); } catch { return null; } };
 const local = (() => { try { return localStorage; } catch { return null; } })(), session = (() => { try { return sessionStorage; } catch { return null; } })();
-const track = (event, data = {}) => { (window.dataLayer = window.dataLayer || []).push({ event, ...data }); };
+// Analytics gets each event once through gtag. Without gtag it goes to the data layer for Tag Manager.
+const track = (event, data = {}) => { if (window.gtag) window.gtag("event", event, data); else (window.dataLayer = window.dataLayer || []).push({ event, ...data }); };
 
 /* where the visitor first came from, kept until an enquiry is sent */
 let first; try { first = JSON.parse(store(local, "rre_first")); } catch { /* start again */ }
@@ -99,7 +100,7 @@ document.addEventListener("submit", async e => {
         if (!r.ok || !data.success) throw Object.assign(new Error(data.error || "We could not save this. Please try again, or call us."), { known: true });
         const done = document.createElement("div"); done.className = "full"; done.innerHTML = '<p class="msg" tabindex="-1"></p>'; done.firstChild.textContent = body.appliedPosition ? "Thank you. We have your application and will contact you if there is a match." : "Thank you. We have your number and will call you back.";
         form.replaceChildren(done); done.firstChild.focus();
-        if (!body.appliedPosition) { sent = true; store(session, "rre_sent", "1"); if (!data.repeat) { track("enquiry_submit", { form: body.sourceForm, project: cfg.projectName || body.projectSlug }); track("generate_lead", { form: body.sourceForm }); window.fbq?.("track", "Lead", { content_name: cfg.projectName || body.projectSlug || "Website" }); } }
+        if (!body.appliedPosition) { sent = true; store(session, "rre_sent", "1"); if (!data.repeat) { track("enquiry_submit", { form: body.sourceForm, project: cfg.projectName || body.projectSlug }); track("generate_lead", { form: body.sourceForm }); window.fbq?.("track", "Lead", { content_name: cfg.projectName || body.projectSlug || "Website" }, { eventID: form.key }); } }
         else track("career_submit");
     } catch (error) {
         say(form, error.known ? error.message : "We could not reach the website. Check your connection and try again, or call us.", true);

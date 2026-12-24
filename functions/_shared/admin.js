@@ -310,7 +310,7 @@ function strongPassword(value, email) {
 }
 
 /* ---------- routes ---------- */
-const SETTING_RULES = { officeAddress: 500, phone: 40, whatsapp: 40, email: 160, businessHours: 160, instagram: 300, facebook: 300, youtube: 300, linkedin: 300, agentReraLabel: 120, agentReraNumber: 80, heroSeconds: 3, contactButtons: 5, contactSide: 5, gtmId: 20, pixelId: 20, ga4Id: 20, footerText: 400, defaultSocialImage: 300, seoTitleSuffix: 60 };
+const SETTING_RULES = { officeAddress: 500, phone: 40, whatsapp: 40, email: 160, businessHours: 160, instagram: 300, facebook: 300, youtube: 300, linkedin: 300, agentReraLabel: 120, agentReraNumber: 80, heroSeconds: 3, contactButtons: 5, contactSide: 5, gtmId: 100, pixelId: 100, ga4Id: 100, footerText: 400, defaultSocialImage: 300, seoTitleSuffix: 60 };
 async function route(request, env, user, s, url) {
     const m = request.method, DB = env.DB, can = roles => roles.includes(user.role), no = () => json({ error: "Your role does not allow this." }, 403);
     const body = () => readJson(request);
@@ -510,9 +510,9 @@ async function route(request, env, user, s, url) {
                 if (["phone", "whatsapp"].includes(key) && !/^\+?[\d\s()-]{8,20}$/.test(value)) fail("Phone numbers need the country code, such as +91.");
                 if (["instagram", "facebook", "youtube", "linkedin"].includes(key) && value && !/^https:\/\//.test(value)) fail("Social links must start with https://");
                 if (key === "heroSeconds" && !(Number(value) >= 2 && Number(value) <= 30)) fail("Slides can stay for 2 to 30 seconds.");
-                if (key === "gtmId" && value && !/^GTM-[A-Z0-9]+$/.test(value)) fail("The Tag Manager ID looks like GTM-XXXXXXX.");
-                if (key === "pixelId" && value && !/^\d{10,20}$/.test(value)) fail("The Meta Pixel ID is a long number.");
-                if (key === "ga4Id" && value && !/^G-[A-Z0-9]+$/.test(value)) fail("The Analytics ID looks like G-XXXXXXXXXX.");
+                if (key === "gtmId" && value && !/^GTM-[A-Z0-9]+(\s*,\s*GTM-[A-Z0-9]+)*$/.test(value)) fail("The Tag Manager ID looks like GTM-XXXXXXX.");
+                if (key === "pixelId" && value && !/^\d{10,20}(\s*,\s*\d{10,20})*$/.test(value)) fail("The Meta Pixel ID is a long number.");
+                if (key === "ga4Id" && value && !/^G-[A-Z0-9]+(\s*,\s*G-[A-Z0-9]+)*$/.test(value)) fail("The Analytics ID looks like G-XXXXXXXXXX.");
                 run.push(DB.prepare("INSERT INTO cms_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(key, value, now()));
             }
             if (run.length) await DB.batch(run); await log(env, user, "Saved website settings"); return json({ ok: true });

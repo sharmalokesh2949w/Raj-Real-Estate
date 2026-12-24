@@ -36,7 +36,7 @@ export async function ensureSeed(env) {
         for (const g of [...p.data.gallery, ...(p.data.plan ? [{ src: p.data.plan, alt: `Layout plan of ${p.name}` }] : [])]) run.push(DB.prepare("INSERT OR IGNORE INTO cms_media (path, filename, mime, alt, project_slug, storage, created_at) VALUES (?, ?, 'image/webp', ?, ?, 'site', ?)").bind(g.src, g.src.slice(8).replace("/", "-"), g.alt, p.slug, at));
     });
     run.push(DB.prepare("INSERT OR IGNORE INTO cms_media (path, filename, mime, project_slug, storage, created_at) VALUES ('/files/bhumija-sunrise-brochure.pdf', 'bhumija-sunrise-brochure.pdf', 'application/pdf', 'bhumija-sunrise', 'site', ?)").bind(at));
-    [["heroSeconds", "2"], ["contactButtons", "on"], ["contactSide", "right"], ["gtmId", "GTM-K7742G7F"], ["pixelId", "1845197563413180"], ["ga4Id", "G-H8ZHN78BWP"], ["instagram", "https://www.instagram.com/rajrealestate__/"], ["facebook", "https://www.facebook.com/people/Raj-real-estate/61592731174081/"], ["seoTitleSuffix", " | Raj Real Estate"], ["defaultSocialImage", "/images/royalcrest/1.png"], ["contentVersion", VERSION]].forEach(([k, v]) => setting(k, v));
+    [["heroSeconds", "2"], ["contactButtons", "on"], ["contactSide", "right"], ["gtmId", "GTM-K7742G7F"], ["pixelId", "1845197563413180, 4652150238441772"], ["ga4Id", "G-H8ZHN78BWP, G-FL9ZWFEZ98"], ["instagram", "https://www.instagram.com/rajrealestate__/"], ["facebook", "https://www.facebook.com/people/Raj-real-estate/61592731174081/"], ["seoTitleSuffix", " | Raj Real Estate"], ["defaultSocialImage", "/images/royalcrest/1.png"], ["contentVersion", VERSION]].forEach(([k, v]) => setting(k, v));
     await DB.batch(run);
     checked = true;
 }
