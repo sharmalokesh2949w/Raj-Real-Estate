@@ -27,7 +27,10 @@ export function contentHtml(content) {
     const value = String(content || "");
     if (/^\s*<(p|h[1-6]|ul|ol|div|figure|blockquote|table|hr|img)\b/i.test(value)) return value;
     // Older articles are plain text with a blank line between paragraphs.
-    return value.split(/\r?\n\s*\r?\n/).map(x => x.trim()).filter(Boolean).map(block => {
+    const blocks = value.split(/\r?\n\s*\r?\n/).map(x => x.trim()).filter(Boolean), short = b => b && !b.includes("\n") && b.length < 90 && !/[.,;:!?]$/.test(b) && !/^\d+[.)]\s/.test(b);
+    // Short lines that follow "Consider:" are a list, even with a blank line between them.
+    for (let i = 1; i < blocks.length; i += 1) if (/:$/.test(blocks[i - 1]) && short(blocks[i]) && short(blocks[i + 1])) { let n = i; while (short(blocks[n])) n += 1; blocks.splice(i, n - i, blocks.slice(i, n).map(x => `- ${x.replace(/^[-•*]\s+/, "")}`).join("\n")); }
+    return blocks.map(block => {
         const lines = block.split(/\r?\n/).map(x => x.trim());
         if (lines.length > 1 && lines.every(x => /^([-•*]|\d+[.)])\s/.test(x))) return `<ul>${lines.map(x => `<li>${esc(x.replace(/^([-•*]|\d+[.)])\s+/, ""))}</li>`).join("")}</ul>`;
         if (lines.length === 1 && block.length < 90 && !/[.,;:!]$/.test(block)) return `<h2>${esc(block)}</h2>`;

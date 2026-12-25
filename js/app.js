@@ -68,6 +68,8 @@ if (hold.length > 1) {
 $$(".railbox").forEach(b => { const r = $(".rail", b), n = $(".railnav", b), [back, on] = $$("button", n); const check = () => { const more = r.scrollWidth - r.clientWidth; n.hidden = more < 8; back.disabled = r.scrollLeft < 8; on.disabled = r.scrollLeft > more - 8; }; r.addEventListener("scroll", check, { passive: true }); new ResizeObserver(check).observe(r); });
 // YouTube has no large cover for a few videos and sends a tiny grey one instead.
 $$(".film img").forEach(m => { const c = () => { if (m.naturalWidth === 120 && /maxresdefault/.test(m.src)) m.src = m.src.replace("maxresdefault", "hqdefault"); }; m.complete ? c() : m.addEventListener("load", c); });
+// Upright pictures keep the top in view, where the face or roof is.
+$$(".ph img,.reading>.lead img").forEach(m => { const c = () => m.classList.toggle("tall", m.naturalHeight > m.naturalWidth); m.complete ? c() : m.addEventListener("load", c); });
 // Embedded code reports its own height and nothing else.
 addEventListener("message", e => { const h = Number(e.data?.embedHeight), f = h > 0 && $$("iframe[data-embed]").find(x => x.contentWindow === e.source); if (f) f.style.height = Math.min(4000, Math.max(40, h)) + "px"; });
 // The contact bar steps aside while the main form is on screen.
