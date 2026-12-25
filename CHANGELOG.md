@@ -1,6 +1,6 @@
 # Change log
 
-## 25 December 2026: website redesign and page editor (branch rebuild/base, not in production)
+## 25 December 2026: website redesign and page editor (live since 25 December 2026, commit 4b4e13c)
 
 Website
 - New design tokens: white, ivory, charcoal and champagne gold. The green accent is gone from the website and the CMS.
