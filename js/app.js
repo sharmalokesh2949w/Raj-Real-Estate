@@ -1,4 +1,4 @@
-// Public website behaviour: menu, slider, plot tool, gallery, popup, forms and measurement.
+// Public website behaviour: menu, homepage pictures, plot tool, gallery, popup, forms and measurement.
 (() => {
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const cfg = JSON.parse($("#cfg").textContent), dlg = $("#dlg"), zoom = $("#zoom");
@@ -18,14 +18,21 @@ if (!first || !first.at || Date.now() - Date.parse(first.at) > 90 * 864e5 || (!f
 }
 
 /* menu */
+const small = matchMedia("(max-width:1080px)"), nav = $("nav.main"), burger = $("[data-menu]"), mega = $("#mega"), mb = $("[data-mega]");
+const openMenu = on => { nav.classList.toggle("open", on); burger.setAttribute("aria-expanded", on); document.documentElement.classList.toggle("menu-open", on); };
+const openMega = on => { if (!mega) return; mega.hidden = !on; mb.setAttribute("aria-expanded", on); };
+small.addEventListener("change", () => { openMenu(false); openMega(false); });
+// "Book a site visit" and "Enquire" buttons lead to the form on the page, or to the contact page when there is none.
+const goAsk = want => { const box = $("#enquire"); if (!box) { location.href = "/contact" + (want ? "?want=" + want : ""); return; } openMenu(false); openMega(false); const r = want && $(`input[name=want][value=${want}]`, box); if (r) r.checked = true; ($("form", box) || box).scrollIntoView({ block: "center" }); $("input[name=name]", box)?.focus({ preventScroll: true }); };
 document.addEventListener("click", e => {
-    const t = e.target, b = t.closest("[data-menu]");
-    if (b) { b.setAttribute("aria-expanded", $("nav.main").classList.toggle("open")); return; }
-    const mega = $("#mega"), mb = $("[data-mega]");
-    if (t.closest("[data-mega]")) { mega.hidden = !mega.hidden; mb.setAttribute("aria-expanded", !mega.hidden); return; }
-    if (mega && !mega.hidden && !t.closest(".mega")) { mega.hidden = true; mb.setAttribute("aria-expanded", false); }
-    const ask = t.closest("[data-ask]");
-    if (ask) { const box = $("#enquire"); e.preventDefault(); if (!box) { location.href = "/contact"; return; } $("nav.main").classList.remove("open"); $("[data-menu]")?.setAttribute("aria-expanded", false); box.scrollIntoView({ block: "center" }); $("input:not([type=hidden])", box)?.focus({ preventScroll: true }); return; }
+    const t = e.target;
+    if (t.closest("[data-menu]")) { openMenu(!nav.classList.contains("open")); return; }
+    if (t.closest("[data-mega]")) { openMega(mega.hidden); return; }
+    const g = t.closest("[data-group]"); if (g) { const on = g.getAttribute("aria-expanded") !== "true"; $$("[data-group]").forEach(x => x.setAttribute("aria-expanded", x === g && on)); return; }
+    if (t.closest("nav.main a")) { openMenu(false); openMega(false); }
+    else if (mega && !mega.hidden && !small.matches && !t.closest(".mega")) openMega(false);
+    const ask = t.closest("[data-ask]"); if (ask) { e.preventDefault(); goAsk(ask.dataset.ask); return; }
+    const step = t.closest("[data-rail]"); if (step) { const r = $(".rail", step.closest(".railbox")); r.scrollBy({ left: Number(step.dataset.rail) * (r.firstElementChild.offsetWidth + 26), behavior: "smooth" }); return; }
     if (t.closest("[data-close]")) { t.closest("dialog").close(); return; }
     if (t === dlg || t === zoom) { t.close(); return; }
     const z = t.closest("[data-zoom]");
@@ -37,28 +44,41 @@ document.addEventListener("click", e => {
     if (link?.href.startsWith("tel:")) { track("phone_click", { project: cfg.projectName }); window.fbq?.("trackCustom", "PhoneClick"); }
     if (link && /^https:\/\/wa\.me\//.test(link.href)) { track("whatsapp_click", { project: cfg.projectName }); window.fbq?.("trackCustom", "WhatsAppClick"); }
 });
-document.addEventListener("keydown", e => { const m = $("#mega"); if (e.key === "Escape" && m && !m.hidden) { m.hidden = true; $("[data-mega]").setAttribute("aria-expanded", false); $("[data-mega]").focus(); } });
+document.addEventListener("keydown", e => {
+    if (e.key !== "Escape") return;
+    if (mega && !mega.hidden) { openMega(false); mb.focus(); } else if (nav.classList.contains("open")) { openMenu(false); burger.focus(); }
+});
+document.addEventListener("focusin", e => { if (mega && !mega.hidden && !small.matches && !e.target.closest(".hasmega")) openMega(false); });
+if (new URLSearchParams(location.search).get("want") === "visit") { const r = $("#enquire input[name=want][value=visit]"); if (r) r.checked = true; }
 
-/* slider */
-const hero = $(".hero");
-if (hero && $$(".slide").length > 1) {
-    const slides = $$(".slide"), dots = $$(".dots button"), pause = $("[data-pause]"); let i = 0, on = !matchMedia("(prefers-reduced-motion:reduce)").matches, timer, x0 = 0;
-    const label = () => { pause.textContent = on ? "Pause" : "Play"; };
-    const show = n => { i = (n + slides.length) % slides.length; slides.forEach((s, k) => { s.classList.toggle("on", k === i); s.toggleAttribute("aria-hidden", k !== i); if (k !== i) s.setAttribute("aria-hidden", "true"); const a = $("a", s); if (a) a.tabIndex = k === i ? 0 : -1; }); dots.forEach((d, k) => d.setAttribute("aria-current", k === i)); };
-    const start = () => { clearInterval(timer); timer = setInterval(() => { if (on && !document.hidden && !dlg.open && !zoom.open && !$(".slides:hover") && !$(".hero :focus-visible")) show(i + 1); }, Number(hero.dataset.seconds) * 1000); };
-    const stop = n => { on = false; label(); show(n); };
-    hero.addEventListener("click", e => { const b = e.target.closest("[data-slide]"); if (b) stop(b.dataset.slide === "prev" ? i - 1 : b.dataset.slide === "next" ? i + 1 : Number(b.dataset.slide)); if (e.target.closest("[data-pause]")) { on = !on; label(); start(); } });
-    hero.addEventListener("touchstart", e => { x0 = e.target.closest(".slides") ? e.touches[0].clientX : 0; }, { passive: true });
-    hero.addEventListener("touchend", e => { if (!x0) return; const d = e.changedTouches[0].clientX - x0; x0 = 0; if (Math.abs(d) > 45) stop(i + (d < 0 ? 1 : -1)); }, { passive: true });
-    label(); start();
+/* homepage pictures: they change by themselves, wait while someone looks or swipes, and stop after two rounds */
+const pics = $(".hero .slides"), hold = $$(".hero .slide");
+if (hold.length > 1) {
+    let i = 0, left = hold.length * 2 - 1, paused = false, x0 = null;
+    const show = n => { i = (n + hold.length) % hold.length; hold.forEach((s, k) => { s.classList.toggle("on", k === i); if (k === i) s.removeAttribute("aria-hidden"); else s.setAttribute("aria-hidden", "true"); const a = $("a", s); if (a) a.tabIndex = k === i ? 0 : -1; const next = $("img", s); if (k === (i + 1) % hold.length) next.loading = "eager"; }); };
+    show(0);
+    if (!matchMedia("(prefers-reduced-motion:reduce)").matches) { const timer = setInterval(() => { if (paused || document.hidden || dlg.open || zoom.open) return; if (!left) { clearInterval(timer); return; } left -= 1; show(i + 1); }, Number($(".hero").dataset.seconds) * 1000); }
+    pics.addEventListener("mouseenter", () => { paused = true; }); pics.addEventListener("mouseleave", () => { paused = false; });
+    pics.addEventListener("focusin", () => { paused = true; }); pics.addEventListener("focusout", () => { paused = false; });
+    pics.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; }, { passive: true });
+    pics.addEventListener("touchend", e => { if (x0 === null) return; const d = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(d) > 45) { left = 0; show(i + (d < 0 ? 1 : -1)); } }, { passive: true });
 }
+
+/* rows of videos that slide when they do not fit */
+$$(".railbox").forEach(b => { const r = $(".rail", b), n = $(".railnav", b), [back, on] = $$("button", n); const check = () => { const more = r.scrollWidth - r.clientWidth; n.hidden = more < 8; back.disabled = r.scrollLeft < 8; on.disabled = r.scrollLeft > more - 8; }; r.addEventListener("scroll", check, { passive: true }); new ResizeObserver(check).observe(r); });
+// YouTube has no large cover for a few videos and sends a tiny grey one instead.
+$$(".film img").forEach(m => { const c = () => { if (m.naturalWidth === 120 && /maxresdefault/.test(m.src)) m.src = m.src.replace("maxresdefault", "hqdefault"); }; m.complete ? c() : m.addEventListener("load", c); });
+// Embedded code reports its own height and nothing else.
+addEventListener("message", e => { const h = Number(e.data?.embedHeight), f = h > 0 && $$("iframe[data-embed]").find(x => x.contentWindow === e.source); if (f) f.style.height = Math.min(4000, Math.max(40, h)) + "px"; });
+// The contact bar steps aside while the main form is on screen.
+const askBox = $("#enquire .form"); if (askBox) new IntersectionObserver(l => document.body.classList.toggle("near-ask", l.at(-1).isIntersecting), { threshold: .25 }).observe(askBox);
 
 /* plot to scale */
 function drawPlot(b) {
-    const [w, d, yards, name] = JSON.parse(b.dataset.plot), box = $("#plotbox"), k = Math.min(19, 425 / d, 300 / w), x = 300 - w * k / 2, t = 50, pw = w * k, ph = d * k, f = v => Math.round(v).toLocaleString("en-IN"), m = w * d, s = pw < 130 ? 14 : 17;
+    const [w, d, yards, ft, name] = JSON.parse(b.dataset.plot), box = $("#plotbox"), k = Math.min(19, 400 / d, 290 / w), x = 310 - w * k / 2, t = 46, pw = w * k, ph = d * k, f = v => Math.round(v).toLocaleString("en-IN"), m = w * d, s = pw < 130 ? 14 : 17, [fw, fd] = ft.replace(" ft", "").split(" × ");
     $$("[data-plot]").forEach(o => o.setAttribute("aria-pressed", o === b));
-    box.innerHTML = `<svg viewBox="0 0 640 ${Math.round(t + ph + 60)}" role="img"><title></title><g font-family="Hanken Grotesk,sans-serif" font-size="17" fill="#fff"><rect x="${x - pw - 6}" y="${t}" width="${pw}" height="${ph}" fill="none" stroke="#5d7a70" stroke-dasharray="7 6"/><rect x="${x + pw + 6}" y="${t}" width="${pw}" height="${ph}" fill="none" stroke="#5d7a70" stroke-dasharray="7 6"/><rect x="${x}" y="${t}" width="${pw}" height="${ph}" fill="#fff" stroke="#c8981e" stroke-width="4"/><text x="${x + pw / 2}" y="${t - 16}" text-anchor="middle">${w.toFixed(2)} m wide</text><text transform="translate(${x - 14} ${t + ph / 2}) rotate(-90)" text-anchor="middle">${d.toFixed(2)} m deep</text><g fill="#15140f" text-anchor="middle"><text x="${x + pw / 2}" y="${t + ph * .34}" font-family="Marcellus,serif" font-size="${Math.min(36, Math.floor(pw / 6))}">${Number(yards)} sq yd</text><text x="${x + pw / 2}" y="${t + ph * .34 + 28}" font-size="${s}">${f(m)} sq m</text><text x="${x + pw / 2}" y="${t + ph * .34 + 52}" font-size="${s}">${f(m * 10.7639)} sq ft</text></g><g transform="translate(${x + pw / 2 - .9 * k} ${t + ph - 4.4 * k - 10})"><rect width="${1.8 * k}" height="${4.4 * k}" rx="${k * .45}" fill="#1e3a32"/><rect x="${k * .25}" y="${k}" width="${1.3 * k}" height="${k * .7}" rx="3" fill="#a9c2b8"/><rect x="${k * .25}" y="${3.1 * k}" width="${1.3 * k}" height="${k * .5}" rx="3" fill="#a9c2b8"/></g><rect y="${t + ph + 10}" width="640" height="42" fill="#152a24"/><text x="320" y="${t + ph + 37}" text-anchor="middle" font-size="15">Internal road</text></g></svg>`;
-    $("title", box).textContent = `${name}: plot of ${w} by ${d} metres, drawn to scale with a car on it`;
+    box.innerHTML = `<svg viewBox="${innerWidth < 600 ? "125 0 370" : "0 0 640"} ${Math.round(t + ph + 58)}" role="img"><title></title><g font-family="Hanken Grotesk,sans-serif" font-size="17" fill="#1d1c1a"><rect x="${x - pw - 6}" y="${t}" width="${pw}" height="${ph}" fill="#faf7f1" stroke="#a39b8c" stroke-dasharray="6 6"/><rect x="${x + pw + 6}" y="${t}" width="${pw}" height="${ph}" fill="#faf7f1" stroke="#a39b8c" stroke-dasharray="6 6"/><rect x="${x}" y="${t}" width="${pw}" height="${ph}" fill="#fff" stroke="#1d1c1a" stroke-width="3"/><text x="${x + pw / 2}" y="${t - 16}" text-anchor="middle">${fw} ft wide</text><text transform="translate(${x - 15} ${t + ph / 2}) rotate(-90)" text-anchor="middle">${fd} ft deep</text><g text-anchor="middle"><text x="${x + pw / 2}" y="${t + ph * .3}" font-family="Marcellus,serif" font-size="${Math.min(36, Math.floor(pw / 6))}">${Number(yards)} sq yd</text><text x="${x + pw / 2}" y="${t + ph * .3 + 28}" font-size="${s}">${f(m * 10.7639)} sq ft</text><text x="${x + pw / 2}" y="${t + ph * .3 + 52}" font-size="${s}">${f(m)} sq m</text></g><g transform="translate(${x + pw / 2 - .9 * k} ${t + ph - 4.4 * k - 10})"><rect width="${1.8 * k}" height="${4.4 * k}" rx="${k * .45}" fill="#35322e"/><rect x="${k * .25}" y="${k}" width="${1.3 * k}" height="${k * .7}" rx="3" fill="#efe8db"/><rect x="${k * .25}" y="${3.1 * k}" width="${1.3 * k}" height="${k * .5}" rx="3" fill="#efe8db"/></g><rect y="${t + ph + 9}" width="640" height="40" fill="#efe8db"/><text x="320" y="${t + ph + 35}" text-anchor="middle" font-size="15">Road in front of the plot</text></g></svg>`;
+    $("title", box).textContent = `${name ? name + ": " : ""}Plot of ${fw} by ${fd} feet, ${yards} square yards, drawn to scale with a car on it`;
 }
 const chosen = $('[data-plot][aria-pressed="true"]'); if (chosen) drawPlot(chosen);
 
@@ -68,7 +88,15 @@ async function guard(form) { const box = $("[data-turnstile]", form); if (!box |
 
 /* forms */
 const key = () => crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, "0")).join("");
-const say = (form, text, bad, field) => { const m = $("[data-msg]", form); m.innerHTML = '<p class="msg"></p>'; m.firstChild.classList.toggle("bad", Boolean(bad)); m.firstChild.textContent = text; $$("[aria-invalid]", form).forEach(x => x.removeAttribute("aria-invalid")); if (field) { field.setAttribute("aria-invalid", "true"); field.focus(); } };
+const tidy = form => { $$(".err", form).forEach(x => x.remove()); $$("[aria-invalid]", form).forEach(x => { x.removeAttribute("aria-invalid"); x.removeAttribute("aria-describedby"); }); $("[data-msg]", form)?.replaceChildren(); };
+// A problem with one field is written under that field. Anything else is written under the button.
+const say = (form, text, bad, field) => {
+    tidy(form); const p = document.createElement("p"); p.textContent = text;
+    if (!field) { p.className = bad ? "msg bad" : "msg"; $("[data-msg]", form).append(p); return; }
+    p.className = "err"; p.id = "err-" + (field.id || field.name); field.setAttribute("aria-invalid", "true"); field.setAttribute("aria-describedby", p.id);
+    const row = field.closest(".tel,.consent") || field; row.after(p); field.focus();
+};
+document.addEventListener("input", e => { if (e.target.getAttribute?.("aria-invalid")) tidy(e.target.form); });
 document.addEventListener("focusin", e => {
     const f = e.target.closest?.("form[data-enquiry],form[data-career]"); document.body.classList.toggle("typing", Boolean(f || e.target.closest?.(".finder,.bar")));
     if (f?.dataset.enquiry) { guard(f); if (!f.started) { f.started = true; track("enquiry_start", { form: f.dataset.enquiry, project: cfg.projectName }); } }
@@ -77,7 +105,7 @@ document.addEventListener("focusout", () => document.body.classList.remove("typi
 document.addEventListener("submit", async e => {
     const form = e.target; if (!form.matches("[data-enquiry],[data-career]")) return;
     e.preventDefault(); if (form.busy) return;
-    const v = n => form.elements[n]?.value.trim() || "", button = $("button", form);
+    const v = n => form.elements[n]?.value.trim() || "", button = $("button.btn", form), visit = v("want") === "visit";
     let url = "/api/career", body;
     if (form.matches("[data-career]")) {
         const names = ["name", "phone", "email", "address", "qualification", "experience", "appliedPosition", "resumeUrl", "coverLetter"], empty = names.slice(0, 7).find(n => !v(n));
@@ -92,15 +120,15 @@ document.addEventListener("submit", async e => {
         const token = form.widget !== undefined ? window.turnstile?.getResponse(form.widget) : "";
         if (cfg.sitekey && form.widget !== undefined && !token) return say(form, "The security check is still running. Try again in a few seconds.", true);
         form.key ||= key(); const interest = v("interest");
-        body = { v: 2, name: v("name"), phone: raw, countryCode: cc, email: v("email"), message: v("message"), budget: v("budget"), projectSlug: v("projectSlug") || (interest[0] === "@" ? "" : interest), location: interest[0] === "@" ? interest.slice(1) : "", sourceForm: form.dataset.enquiry, sourcePage: location.pathname, landingPage: first.page, referrer: first.ref, utm: first.utm, clickId: first.click, firstVisitAt: first.at, consent: true, consentText: cfg.consent, submitKey: form.key, turnstile: token, website: v("website") };
+        body = { v: 2, name: v("name"), phone: raw, countryCode: cc, email: v("email"), message: [visit && "Would like a site visit.", v("message")].filter(Boolean).join(" "), budget: v("budget"), projectSlug: v("projectSlug") || (interest[0] === "@" ? "" : interest), location: interest[0] === "@" ? interest.slice(1) : "", sourceForm: form.dataset.enquiry + (visit ? " (site visit)" : ""), sourcePage: location.pathname, landingPage: first.page, referrer: first.ref, utm: first.utm, clickId: first.click, firstVisitAt: first.at, consent: true, consentText: cfg.consent, submitKey: form.key, turnstile: token, website: v("website") };
     }
     form.busy = true; button.disabled = true; const label = button.textContent; button.textContent = "Sending…";
     try {
         const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }), data = await r.json().catch(() => ({}));
         if (!r.ok || !data.success) throw Object.assign(new Error(data.error || "We could not save this. Please try again, or call us."), { known: true });
-        const done = document.createElement("div"); done.className = "full"; done.innerHTML = '<p class="msg" tabindex="-1"></p>'; done.firstChild.textContent = body.appliedPosition ? "Thank you. We have your application and will contact you if there is a match." : "Thank you. We have your number and will call you back.";
+        const done = document.createElement("div"); done.className = "full"; done.innerHTML = '<p class="msg" tabindex="-1"></p>'; done.firstChild.textContent = body.appliedPosition ? "Thank you. We have your application and will contact you if there is a match." : visit ? "Thank you. We will call you to agree a day for your site visit." : "Thank you. We have your number and will call you back.";
         form.replaceChildren(done); done.firstChild.focus();
-        if (!body.appliedPosition) { sent = true; store(session, "rre_sent", "1"); if (!data.repeat) { track("enquiry_submit", { form: body.sourceForm, project: cfg.projectName || body.projectSlug }); track("generate_lead", { form: body.sourceForm }); window.fbq?.("track", "Lead", { content_name: cfg.projectName || body.projectSlug || "Website" }, { eventID: form.key }); } }
+        if (!body.appliedPosition) { sent = true; store(session, "rre_sent", "1"); if (!data.repeat) { track("enquiry_submit", { form: body.sourceForm, project: cfg.projectName || body.projectSlug }); track("generate_lead", { form: body.sourceForm }); if (visit) track("site_visit_request", { project: cfg.projectName || body.projectSlug }); window.fbq?.("track", "Lead", { content_name: cfg.projectName || body.projectSlug || "Website" }, { eventID: form.key }); } }
         else track("career_submit");
     } catch (error) {
         say(form, error.known ? error.message : "We could not reach the website. Check your connection and try again, or call us.", true);
@@ -113,7 +141,7 @@ document.addEventListener("submit", async e => {
 let sent = store(session, "rre_sent") === "1";
 if (cfg.popup && !sent && (cfg.popup.device === "all" || (cfg.popup.device === "phone") === matchMedia("(max-width:760px)").matches)) {
     const shownBefore = store(session, "rre_popped") === "1"; let secs = Number(store(session, "rre_secs")) || 0, due = shownBefore ? cfg.popup.every || Infinity : cfg.popup.first;
-    const busy = () => dlg.open || zoom.open || document.activeElement?.closest?.("form") || document.activeElement?.tagName === "IFRAME" || $("nav.main.open") || $$("main form input:not([type=hidden]),main form textarea").some(i => i.closest("[data-enquiry],[data-career]") && (i.type === "checkbox" ? i.checked : i.value.trim())) || $("main form [data-msg] .msg:not(.bad)");
+    const busy = () => dlg.open || zoom.open || document.activeElement?.closest?.("form") || document.activeElement?.tagName === "IFRAME" || $("nav.main.open") || $$("main form input:not([type=hidden]),main form textarea").some(i => i.closest("[data-enquiry],[data-career]") && (i.type === "radio" ? false : i.type === "checkbox" ? i.checked : i.value.trim())) || $("main form [data-msg] .msg:not(.bad)");
     setInterval(() => {
         if (document.hidden || sent || dlg.open) return;
         secs += 1; store(session, "rre_secs", String(secs)); if (secs < due || busy()) return;

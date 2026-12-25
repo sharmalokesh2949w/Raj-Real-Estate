@@ -1,5 +1,25 @@
 # Change log
 
+## 25 December 2026: website redesign and page editor (branch rebuild/base, not in production)
+
+Website
+- New design tokens: white, ivory, charcoal and champagne gold. The green accent is gone from the website and the CMS.
+- Homepage: split first screen with changing pictures and no controls or dark layer, uniform project cards, general plot-size guide, founder story, three contact actions, buyer comparison, city text, three equal video cards, fifteen questions, new enquiry form.
+- New pages: /faqs, /terms, /disclaimer. New text for About us and Why choose us.
+- Projects menu grouped by city, with a separate list for phones. Contact bar with Call, WhatsApp and Site visit.
+- Blog: categories, lead article, reading time, contents list, related projects, places and articles, links to project and city names.
+- SEO: BlogPosting and VideoObject data, question data on /faqs only, picture sizes, unique titles and descriptions.
+- The first picture of The Riyasat Sankalp villa showed the kitchen but was described as the front. Corrected.
+
+CMS
+- Pages use the same rich editor as the blog, with strikethrough and alignment added to both.
+- Custom code (owner only): checked on saving; scripts run in a closed frame without access to cookies, the CMS or the page.
+- Scheduling, reusable sections, preview at computer, tablet and phone size, and automatic saving of drafts.
+- Homepage, About, Why us, Questions, Blog page, Terms and Disclaimer text, footer text and contact buttons are editable.
+
+Data
+- No database migration. A one-time content step (contentVersion 2026-12-25-redesign) adds missing content and replaces only text that nobody has edited. Four short FAQs move to the archive.
+
 ## 25 December 2026: website, CMS and CRM rebuild (branch `rebuild/base`, not deployed yet)
 
 **Website.** Every public page is now rendered on the server from the database (`functions/_shared/site.js`). Old addresses, including `.html` pages, forward to the new ones and keep campaign tags. If the database cannot answer, visitors see `busy.html` with the phone number.

@@ -5,7 +5,7 @@ import {
     schemaNotReady, SESSION_COOKIE, text, ValidationError, verifyPassword
 } from "./cms.js";
 import { STAGES, statusForStage } from "./leads.js";
-import { cleanHtml, contentHtml } from "./html.js";
+import { checkCss, checkMarkup, checkScript, cleanCode, cleanHtml, contentHtml } from "./html.js";
 
 const now = () => new Date().toISOString();
 const day = () => now().slice(0, 10);
@@ -13,11 +13,11 @@ const parse = (value, fallback) => { try { return JSON.parse(value) ?? fallback;
 const fail = message => { throw new ValidationError(message); };
 const newUid = () => bytesToHex(crypto.getRandomValues(new Uint8Array(8)));
 const rows = async statement => (await statement.all()).results || [];
-export const ITEM_KINDS = ["slide", "announcement", "menu", "footer", "popup", "faq", "testimonial", "video"];
+export const ITEM_KINDS = ["slide", "announcement", "menu", "footer", "popup", "faq", "testimonial", "video", "block"];
 const OWNER = ["owner"], CONTENT = ["owner", "editor"], SALES = ["owner", "sales"], ANY = ["owner", "editor", "sales"];
 const MEDIA_IMAGE_LIMIT = 5 * 1024 * 1024, MEDIA_PDF_LIMIT = 15 * 1024 * 1024, CHUNK = 900 * 1024;
 const RESERVED = new Set(["about", "admin", "api", "blog", "career", "contact", "css", "files", "fonts", "images", "index",
-    "js", "media", "privacypolicy", "projects", "propertys", "robots", "sitemap", "uploads", "why-us", "404", "blog-post", "cms"]);
+    "js", "media", "privacypolicy", "projects", "propertys", "robots", "sitemap", "uploads", "why-us", "404", "blog-post", "cms", "faqs", "terms", "disclaimer", "embed"]);
 
 export function slugify(value) {
     return String(value || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
@@ -199,20 +199,38 @@ async function postAction(env, user, row, action, body) {
 
 /* ---------- built pages ---------- */
 export const TEMPLATES = ["City", "Location", "Service", "Project", "Campaign", "Information"];
-export const SECTION_KINDS = ["hero", "text", "imgtext", "projects", "faq", "video", "map", "form", "cta", "articles"];
-const pageOut = row => ({ uid: row.uid, slug: row.slug, title: row.title, template: row.template, sections: parse(row.sections_json, []), data: parse(row.data_json, {}), status: row.status, archived: Boolean(row.archived_at), locked: Boolean(row.locked), updatedAt: row.updated_at });
+export const SECTION_KINDS = ["hero", "text", "imgtext", "projects", "faq", "video", "map", "form", "cta", "articles", "code", "block"];
+const pageOut = row => ({ uid: row.uid, slug: row.slug, title: row.title, template: row.template, sections: parse(row.sections_json, []), data: parse(row.data_json, {}), status: row.status, state: row.archived_at ? "archived" : row.status === "published" ? "published" : parse(row.data_json, {}).scheduledFor ? "scheduled" : "draft", scheduledFor: parse(row.data_json, {}).scheduledFor || "", archived: Boolean(row.archived_at), locked: Boolean(row.locked), updatedAt: row.updated_at });
 const pageRow = (env, uid) => env.DB.prepare("SELECT * FROM cms_built_pages WHERE uid = ?").bind(uid).first();
-async function savePage(env, user, body, existing) {
+// Rich text is cleaned, and custom code is checked, before anything is stored. Only the owner may add or change custom code.
+async function cleanSection(user, section, before, trusted) {
+    const s = { ...section };
+    if (typeof s.html === "string") s.html = await cleanHtml(s.html);
+    if (s.k === "block" && !/^\d+$/.test(String(s.ref || ""))) s.ref = "";
+    if (s.k !== "code") { delete s.code; delete s.css; delete s.js; return s; }
+    const same = x => x?.k === "code" && ["code", "css", "js"].every(k => (x[k] || "") === (s[k] || ""));
+    if (trusted || before.some(same)) return s;
+    if (user.role !== "owner") fail("Only the owner can add or change custom code.");
+    const problems = [...checkMarkup(s.code), ...checkCss(s.css), ...checkScript(s.js)];
+    if (problems.length) throw Object.assign(new ValidationError("The custom code has a problem, so nothing was saved."), { problems });
+    s.code = await cleanCode(s.code || "");
+    return s;
+}
+async function savePage(env, user, body, existing, trusted = false) {
     const title = text(body.title || "", "Page title", 160, { required: true }), slug = slugOf(body.slug || slugify(title));
     if (RESERVED.has(slug)) fail("That page address is used by the website. Choose another.");
     if (!TEMPLATES.includes(body.template)) fail("Choose a template.");
     if ((!existing || slug !== existing.slug) && await env.DB.prepare("SELECT 1 FROM cms_built_pages WHERE slug = ?").bind(slug).first()) fail("Another page already uses that address.");
-    const sections = clean(body.sections || []);
-    if (!Array.isArray(sections) || sections.some(s => !SECTION_KINDS.includes(s?.k))) fail("One of the sections is not recognised.");
+    let sections = clean(body.sections || []);
+    if (!Array.isArray(sections) || sections.length > 60 || sections.some(s => !SECTION_KINDS.includes(s?.k))) fail("One of the sections is not recognised.");
+    const before = existing ? parse(existing.sections_json, []) : [], data = clean(body.data || {}), was = existing ? parse(existing.data_json, {}) : {};
+    sections = await Promise.all(sections.map(s => cleanSection(user, s, before, trusted)));
+    if (data.canon && !/^https:\/\/[^\s]+$/.test(data.canon)) fail("The canonical address must start with https://");
+    delete data.scheduledFor; if (was.scheduledFor) data.scheduledFor = was.scheduledFor;
     const uid = existing?.uid || newUid();
     await env.DB.prepare(`INSERT INTO cms_built_pages (uid, slug, title, template, sections_json, data_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(uid) DO UPDATE SET slug = excluded.slug, title = excluded.title, template = excluded.template, sections_json = excluded.sections_json, data_json = excluded.data_json, updated_at = excluded.updated_at`)
-        .bind(uid, slug, title, body.template, JSON.stringify(sections), JSON.stringify(clean(body.data || {})), now()).run();
+        .bind(uid, slug, title, body.template, JSON.stringify(sections), JSON.stringify(data), now()).run();
     if (existing?.locked && slug !== existing.slug) await addRedirect(env, `/${existing.slug}`, `/${slug}`, "Page address changed");
     await log(env, user, existing ? "Saved page" : "Created page", title);
     return uid;
@@ -310,7 +328,7 @@ function strongPassword(value, email) {
 }
 
 /* ---------- routes ---------- */
-const SETTING_RULES = { officeAddress: 500, phone: 40, whatsapp: 40, email: 160, businessHours: 160, instagram: 300, facebook: 300, youtube: 300, linkedin: 300, agentReraLabel: 120, agentReraNumber: 80, heroSeconds: 3, contactButtons: 5, contactSide: 5, gtmId: 100, pixelId: 100, ga4Id: 100, footerText: 400, defaultSocialImage: 300, seoTitleSuffix: 60 };
+const SETTING_RULES = { officeAddress: 500, phone: 40, whatsapp: 40, email: 160, businessHours: 160, instagram: 300, facebook: 300, youtube: 300, linkedin: 300, agentReraLabel: 120, agentReraNumber: 80, heroSeconds: 3, contactButtons: 5, contactSide: 5, gtmId: 100, pixelId: 100, ga4Id: 100, footerText: 400, footerIntro: 600, footerDisclaimer: 900, ctaVisit: 40, ctaWhatsapp: 40, ctaCall: 40, waText: 240, defaultSocialImage: 300, seoTitleSuffix: 60 };
 async function route(request, env, user, s, url) {
     const m = request.method, DB = env.DB, can = roles => roles.includes(user.role), no = () => json({ error: "Your role does not allow this." }, 403);
     const body = () => readJson(request);
@@ -348,10 +366,16 @@ async function route(request, env, user, s, url) {
         if (m === "GET") return json({ items: (await rows(DB.prepare("SELECT * FROM cms_items WHERE kind = ? ORDER BY sort_order, id").bind(url.searchParams.get("kind") || ""))).map(r => ({ id: r.id, title: r.title, status: r.status, starts: r.starts_on, ends: r.ends_on, data: parse(r.data_json, {}) })) });
         if (b === "order" && m === "POST") { const v = await body(); await DB.batch((v.ids || []).slice(0, 200).map((id, i) => DB.prepare("UPDATE cms_items SET sort_order = ? WHERE id = ? AND kind = ?").bind(i, Number(id), String(v.kind)))); await log(env, user, "Reordered", v.kind); return json({ ok: true }); }
         if ((m === "POST" && !b) || (m === "PUT" && b)) {
-            const v = await body(), data = clean(v.data || {});
+            const v = await body(); let data = clean(v.data || {});
             if (!ITEM_KINDS.includes(v.kind)) fail("This kind of content is not recognised.");
             if (!["published", "draft", "archived"].includes(v.status)) fail("Choose a status.");
             if ((v.starts && !isDay(v.starts)) || (v.ends && !isDay(v.ends))) fail("Check the dates.");
+            if (v.kind === "block") {
+                if (!SECTION_KINDS.includes(data.k) || data.k === "block") fail("Choose what kind of section this is.");
+                const old = b && await DB.prepare("SELECT data_json FROM cms_items WHERE id = ? AND kind = 'block'").bind(Number(b)).first();
+                data = await cleanSection(user, data, old ? [parse(old.data_json, {})] : []);
+                if (b && v.status !== "published") { const used = (await rows(DB.prepare("SELECT title FROM cms_built_pages WHERE sections_json LIKE ? AND archived_at = ''").bind(`%"ref":"${Number(b)}"%`))).map(x => x.title); if (used.length) fail(`Pages still use this section: ${used.slice(0, 4).join(", ")}. Remove it there first.`); }
+            }
             if (v.kind === "testimonial" && v.status === "published" && (!data.consent || !data.consentNote)) fail("A testimonial needs the customer's consent, with a note of when and how it was given, before it can be published.");
             if (v.kind === "testimonial" && /\d[\d\s-]{8,}\d/.test(`${data.text} ${v.title} ${data.place}`)) fail("Remove the phone number from this testimonial.");
             if (v.kind === "video" && !/^[\w-]{11}$/.test(data.id || "")) fail("Paste a YouTube link.");
@@ -391,7 +415,9 @@ async function route(request, env, user, s, url) {
         if (b === "core" && c && m === "PUT") {
             const v = await body(), row = await DB.prepare("SELECT content_json FROM cms_pages WHERE slug = ?").bind(c).first();
             if (!row) return json({ error: "Page not found." }, 404);
-            const content = { ...parse(row.content_json, {}), ...clean(v.content || {}) };
+            const fresh = clean(v.content || {});
+            for (const k of Object.keys(fresh)) if (/Html$/.test(k)) fresh[k] = await cleanHtml(String(fresh[k] || ""));
+            const content = { ...parse(row.content_json, {}), ...fresh };
             await DB.prepare("UPDATE cms_pages SET seo_title = ?, seo_description = ?, content_json = ?, updated_at = ? WHERE slug = ?").bind(text(v.seoTitle || "", "Search title", 200, { required: true }), text(v.seoDescription || "", "Search description", 320), JSON.stringify(content), now(), c).run();
             await log(env, user, "Saved page", c); return json({ ok: true });
         }
@@ -401,12 +427,17 @@ async function route(request, env, user, s, url) {
         if (m === "GET") return json({ page: pageOut(row) });
         if (m === "PUT") return json({ uid: await savePage(env, user, await body(), row) });
         if (m === "POST" && c) {
-            const p = pageOut(row), sql = { publish: "status = 'published', locked = 1, archived_at = ''", unpublish: "status = 'draft'", archive: "status = 'draft', archived_at = datetime('now')", restore: "archived_at = ''" }[c];
-            if (c === "duplicate") return json({ uid: await savePage(env, user, { ...p, slug: `${p.slug}-copy-${newUid().slice(0, 4)}`, title: `${p.title} (copy)` }, null) }, 201);
+            const p = pageOut(row), sql = { publish: "status = 'published', locked = 1, archived_at = ''", schedule: "status = 'draft', locked = 1, archived_at = ''", unpublish: "status = 'draft'", archive: "status = 'draft', archived_at = datetime('now')", restore: "archived_at = ''" }[c];
+            if (c === "duplicate") return json({ uid: await savePage(env, user, { ...p, slug: `${p.slug}-copy-${newUid().slice(0, 4)}`, title: `${p.title} (copy)`, data: { ...p.data, scheduledFor: undefined, canon: "" } }, null, true) }, 201);
             if (!sql) return null;
-            if (c === "publish" && (!p.data.seoT || !p.data.seoD || !p.sections.length)) return json({ error: "This page is not ready yet.", missing: [!p.sections.length && "At least one section", !p.data.seoT && "Search title", !p.data.seoD && "Search description"].filter(Boolean) }, 422);
-            await DB.prepare(`UPDATE cms_built_pages SET ${sql}, updated_at = ? WHERE uid = ?`).bind(now(), b).run();
-            await log(env, user, { publish: "Published page", unpublish: "Unpublished page", archive: "Archived page", restore: "Restored page" }[c], p.title);
+            if (["publish", "schedule"].includes(c)) {
+                const missing = [!p.sections.length && "At least one section", !p.data.seoT && "Search title", !p.data.seoD && "Search description", p.sections.some(x => ["hero", "imgtext"].includes(x.k) && x.img && !x.alt) && "Alt text for each picture", p.sections.some(x => x.k === "block" && !x.ref) && "A choice for each reusable section", p.sections.some(x => x.b && ["hero", "cta"].includes(x.k) && !x.to) && "Where each button goes"].filter(Boolean);
+                if (missing.length) return json({ error: "This page is not ready yet.", missing }, 422);
+            }
+            const data = { ...p.data }; delete data.scheduledFor;
+            if (c === "schedule") { const at = Date.parse((await body()).at); if (Number.isNaN(at) || at <= Date.now()) return json({ error: "Choose a date and time in the future." }, 400); data.scheduledFor = new Date(at).toISOString(); }
+            await DB.prepare(`UPDATE cms_built_pages SET ${sql}, data_json = ?, updated_at = ? WHERE uid = ?`).bind(JSON.stringify(data), now(), b).run();
+            await log(env, user, { publish: "Published page", schedule: "Scheduled page", unpublish: "Unpublished page", archive: "Archived page", restore: "Restored page" }[c], p.title);
             return json({ ok: true, linkedFrom: ["archive", "unpublish"].includes(c) ? await linkedFrom(env, `cms:page:${b}`) : [] });
         }
     }
@@ -460,7 +491,7 @@ async function route(request, env, user, s, url) {
     if (a === "links" && m === "GET") {
         if (!can(CONTENT)) return no();
         const [p, posts, pages] = await DB.batch([DB.prepare("SELECT uid, name AS title, city AS note, 'project' AS kind, status FROM cms_projects WHERE status <> 'deleted' AND archived_at = ''"), DB.prepare("SELECT uid, title, category AS note, 'post' AS kind, status FROM cms_blog_posts WHERE archived_at = ''"), DB.prepare("SELECT uid, title, template AS note, 'page' AS kind, status FROM cms_built_pages WHERE archived_at = ''")]);
-        const fixed = [["Home", "/"], ["All projects", "/projects"], ["About us", "/about"], ["Why choose us", "/why-us"], ["Blog", "/blog"], ["Contact", "/contact"], ["Career", "/career"], ["Riyasat projects", "/Propertys/"]], cities = await rows(DB.prepare("SELECT name, slug FROM cms_categories WHERE kind = 'project' ORDER BY sort_order"));
+        const fixed = [["Home", "/"], ["All projects", "/projects"], ["About us", "/about"], ["Why choose us", "/why-us"], ["Blog", "/blog"], ["Contact", "/contact"], ["Career", "/career"], ["Riyasat projects", "/Propertys/"], ["Questions buyers ask", "/faqs"], ["Property disclaimer", "/disclaimer"], ["Terms and conditions", "/terms"]], cities = await rows(DB.prepare("SELECT name, slug FROM cms_categories WHERE kind = 'project' ORDER BY sort_order"));
         return json({ links: [...[...p.results, ...posts.results, ...pages.results].map(r => ({ href: `cms:${r.kind}:${r.uid}`, title: r.title, note: r.note, kind: r.kind, live: r.status === "published" })), ...fixed.map(([title, href]) => ({ href, title, kind: "page", note: "Website page", live: true })), ...cities.map(x => ({ href: `/projects/${x.slug}`, title: `Projects in ${x.name}`, kind: "page", note: "City page", live: true }))] });
     }
 
@@ -554,7 +585,7 @@ export async function handleAdmin(request, env) {
         const segments = url.pathname.replace(/^\/api\/cms\/admin\/?/i, "").split("/").filter(Boolean).map(decodeURIComponent);
         return await route(request, env, user, segments, url) || json({ error: "CMS endpoint not found." }, 404);
     } catch (error) {
-        if (error instanceof ValidationError) return json({ error: error.message }, 400);
+        if (error instanceof ValidationError) return json({ error: error.message, ...(error.problems ? { missing: error.problems } : {}) }, 400);
         if (error instanceof URIError) return json({ error: "That address is not valid." }, 400);
         if (schemaNotReady(error)) return json({ error: "The database is not up to date. Apply the migrations first." }, 503);
         console.error("CMS admin request failed:", error?.name, String(error?.message || "").slice(0, 120));
