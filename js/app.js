@@ -41,8 +41,8 @@ document.addEventListener("click", e => {
     if (y) { const f = document.createElement("iframe"); f.className = "ytbox"; f.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(y.dataset.yt)}?autoplay=1&rel=0`; f.title = (y.getAttribute("aria-label") || "Video").replace(/^Play video: ?/, ""); f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen"; f.allowFullscreen = true; f.referrerPolicy = "strict-origin-when-cross-origin"; y.replaceWith(f); f.focus(); track("video_play", { video_id: y.dataset.yt }); return; }
     const p = t.closest("[data-plot]"); if (p) { drawPlot(p); return; }
     const link = t.closest("a[href]");
-    if (link?.href.startsWith("tel:")) { track("phone_click", { project: cfg.projectName }); window.fbq?.("trackCustom", "PhoneClick"); }
-    if (link && /^https:\/\/wa\.me\//.test(link.href)) { track("whatsapp_click", { project: cfg.projectName }); window.fbq?.("trackCustom", "WhatsAppClick"); }
+    if (link?.href.startsWith("tel:")) { track("phone_click", { project: cfg.projectName }); window.fbq?.("track", "Contact"); }
+    if (link && /^https:\/\/wa\.me\//.test(link.href)) { track("whatsapp_click", { project: cfg.projectName }); window.fbq?.("track", "Contact"); }
 });
 document.addEventListener("keydown", e => {
     if (e.key !== "Escape") return;
@@ -130,7 +130,7 @@ document.addEventListener("submit", async e => {
         if (!r.ok || !data.success) throw Object.assign(new Error(data.error || "We could not save this. Please try again, or call us."), { known: true });
         const done = document.createElement("div"); done.className = "full"; done.innerHTML = '<p class="msg" tabindex="-1"></p>'; done.firstChild.textContent = body.appliedPosition ? "Thank you. We have your application and will contact you if there is a match." : visit ? "Thank you. We will call you to agree a day for your site visit." : "Thank you. We have your number and will call you back.";
         form.replaceChildren(done); done.firstChild.focus();
-        if (!body.appliedPosition) { sent = true; store(session, "rre_sent", "1"); if (!data.repeat) { track("enquiry_submit", { form: body.sourceForm, project: cfg.projectName || body.projectSlug }); track("generate_lead", { form: body.sourceForm }); if (visit) track("site_visit_request", { project: cfg.projectName || body.projectSlug }); window.fbq?.("track", "Lead", { content_name: cfg.projectName || body.projectSlug || "Website" }, { eventID: form.key }); } }
+        if (!body.appliedPosition) { sent = true; store(session, "rre_sent", "1"); if (data.inquiry?.id && !data.repeat) { track("enquiry_submit", { form: body.sourceForm, project: cfg.projectName || body.projectSlug }); track("generate_lead", { form: body.sourceForm }); if (visit) track("site_visit_request", { project: cfg.projectName || body.projectSlug }); window.fbq?.("track", "Lead", {}, { eventID: form.key }); } }
         else track("career_submit");
     } catch (error) {
         say(form, error.known ? error.message : "We could not reach the website. Check your connection and try again, or call us.", true);
@@ -151,6 +151,6 @@ if (cfg.popup && !sent && (cfg.popup.device === "all" || (cfg.popup.device === "
         const inside = $(".in", dlg); inside.replaceChildren($("#popup").content.cloneNode(true)); dlg.showModal(); $("[data-close]", dlg).focus(); track("popup_view");
     }, 1000);
 }
-if (cfg.project) { track("project_view", { project: cfg.projectName }); window.fbq?.("track", "ViewContent", { content_name: cfg.projectName, content_type: "product" }); }
+if (cfg.project) { track("project_view", { project: cfg.projectName }); window.fbq?.("track", "ViewContent", { content_type: "product" }); }
 $("[data-filter]")?.addEventListener("change", e => { if (e.target.tagName === "SELECT") e.currentTarget.requestSubmit(); });
 })();

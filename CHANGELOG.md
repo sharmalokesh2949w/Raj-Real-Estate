@@ -1,5 +1,12 @@
 # Change log
 
+## 28 December 2026: Meta Pixel clean-up
+
+- Settings: Pixel 4652150238441772 (another business) removed. Only 1845197563413180 remains.
+- Phone and WhatsApp clicks send the standard Contact event instead of two custom events. Analytics still tells them apart.
+- Lead is sent only when the server confirms a saved enquiry, so a caught spam form no longer counts.
+- Project names are no longer sent to Meta, which removes them anyway.
+
 ## 25 December 2026: website redesign and page editor (live since 25 December 2026, commit 4b4e13c)
 
 Website
