@@ -1,5 +1,9 @@
 # Change log
 
+## 28 December 2026: tracking separated from Trove Momentz (live)
+
+- Settings and first-time setup values: only Meta Pixel 1845197563413180, Tag Manager GTM-K7742G7F and Analytics G-H8ZHN78BWP remain. The other business's Pixel and Analytics IDs were removed, and its Tag Manager container must not be added here.
+
 ## 25 December 2026: website redesign and page editor (branch rebuild/base, not in production)
 
 Website
