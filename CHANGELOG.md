@@ -1,8 +1,13 @@
 # Change log
 
-## 28 December 2026: Meta Pixel clean-up
+## 28 December 2026: tracking separated from Trove Momentz (live)
 
-- Settings: Pixel 4652150238441772 (another business) removed. Only 1845197563413180 remains.
+- Settings and first-time setup values: only Meta Pixel 1845197563413180, Tag Manager GTM-K7742G7F and Analytics G-H8ZHN78BWP remain. The other business's Pixel and Analytics IDs were removed, and its Tag Manager container must not be added here.
+
+## 25 December 2026: website redesign and page editor (branch rebuild/base, not in production)
+
+## 28 December 2026: Meta Pixel events (preview only, not live yet)
+
 - Phone and WhatsApp clicks send the standard Contact event instead of two custom events. Analytics still tells them apart.
 - Lead is sent only when the server confirms a saved enquiry, so a caught spam form no longer counts.
 - Project names are no longer sent to Meta, which removes them anyway.
