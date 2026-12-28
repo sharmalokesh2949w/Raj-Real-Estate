@@ -4,8 +4,6 @@
 
 - Settings and first-time setup values: only Meta Pixel 1845197563413180, Tag Manager GTM-K7742G7F and Analytics G-H8ZHN78BWP remain. The other business's Pixel and Analytics IDs were removed, and its Tag Manager container must not be added here.
 
-## 25 December 2026: website redesign and page editor (branch rebuild/base, not in production)
-
 ## 28 December 2026: Meta Pixel events (preview only, not live yet)
 
 - Phone and WhatsApp clicks send the standard Contact event instead of two custom events. Analytics still tells them apart.
