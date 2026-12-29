@@ -16,6 +16,7 @@ const REQUIRED_TABLES = [
     "cms_built_pages",
     "cms_redirects",
     "inquiry_events",
+    "brochure_passes",
     "cms_activity"
 ];
 

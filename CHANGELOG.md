@@ -1,5 +1,14 @@
 # Change log
 
+## 29 December 2026: project brochures (staging, not live yet)
+
+- Download Brochure on the project cards and pages of The Riyasat Sankalp, Riyasat Bliss, Riyasat Royalcrest, Riyasat Montera and Happy Greenova City. It opens a form with name, Indian mobile number and enquiry.
+- The PDF is sent only after the enquiry is stored. The files are encrypted in `vault/`; `BROCHURE_KEY` (a secret in Cloudflare) opens them, and each download link works for 15 minutes and five times.
+- Migration 0017: `inquiries.brochure_file` and the table `brochure_passes`. Additive.
+- The enquiry screen, the export and the alert email show the brochure. The download is noted in the enquiry history.
+- New Analytics events: brochure_cta_click, brochure_form_open, brochure_form_submit, brochure_lead_success, brochure_download_success.
+- Sankalp Meadows is left out because the website has no page for that project.
+
 ## 28 December 2026: tracking separated from Trove Momentz (live)
 
 - Settings and first-time setup values: only Meta Pixel 1845197563413180, Tag Manager GTM-K7742G7F and Analytics G-H8ZHN78BWP remain. The other business's Pixel and Analytics IDs were removed, and its Tag Manager container must not be added here.

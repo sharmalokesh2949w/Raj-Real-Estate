@@ -298,7 +298,7 @@ async function upload(request, env, user, existing) {
 }
 
 /* ---------- leads ---------- */
-const LEAD_FIELDS = "i.id, i.name, i.phone, i.email, i.message, i.budget, i.project_name, i.project_slug, i.location, i.source_form, i.source_page, i.status, i.lead_stage, i.submitted_at, i.country_code, i.landing_page, i.referrer, i.utm_source, i.utm_medium, i.utm_campaign, i.utm_term, i.utm_content, i.click_id, i.first_visit_at, i.consent_text, i.consent_at, i.assigned_to, i.follow_up_on, i.notify_status, COALESCE(NULLIF(a.name, ''), a.email, '') AS assignee, (SELECT COUNT(*) FROM inquiries d WHERE i.phone_digits <> '' AND substr(d.phone_digits, -10) = substr(i.phone_digits, -10)) AS same_phone";
+const LEAD_FIELDS = "i.id, i.name, i.phone, i.email, i.message, i.budget, i.project_name, i.project_slug, i.location, i.source_form, i.source_page, i.status, i.lead_stage, i.submitted_at, i.country_code, i.landing_page, i.referrer, i.utm_source, i.utm_medium, i.utm_campaign, i.utm_term, i.utm_content, i.click_id, i.first_visit_at, i.consent_text, i.consent_at, i.assigned_to, i.follow_up_on, i.notify_status, i.brochure_file, COALESCE(NULLIF(a.name, ''), a.email, '') AS assignee, (SELECT COUNT(*) FROM inquiries d WHERE i.phone_digits <> '' AND substr(d.phone_digits, -10) = substr(i.phone_digits, -10)) AS same_phone";
 function leadFilter(url) {
     const q = url.searchParams, where = [], values = [], add = (sql, ...v) => { where.push(sql); values.push(...v); };
     const search = (q.get("q") || "").trim().slice(0, 100);
@@ -500,7 +500,7 @@ async function route(request, env, user, s, url) {
         if (b === "export" && m === "POST") {
             if (!can(OWNER)) return no();
             const f = leadFilter(url), list = await rows(DB.prepare(`SELECT ${LEAD_FIELDS} FROM inquiries i LEFT JOIN admins a ON a.id = i.assigned_to ${f.sql} ORDER BY i.submitted_at DESC LIMIT 10000`).bind(...f.values));
-            const cols = [["Received", "submitted_at"], ["Name", "name"], ["Phone", "phone"], ["Email", "email"], ["Project", "project_name"], ["Location", "location"], ["Budget", "budget"], ["Message", "message"], ["Stage", "lead_stage"], ["Assigned to", "assignee"], ["Follow up", "follow_up_on"], ["Form", "source_form"], ["Page", "source_page"], ["Landing page", "landing_page"], ["Referrer", "referrer"], ["UTM source", "utm_source"], ["UTM medium", "utm_medium"], ["UTM campaign", "utm_campaign"], ["Click ID", "click_id"], ["Consent at", "consent_at"]];
+            const cols = [["Received", "submitted_at"], ["Name", "name"], ["Phone", "phone"], ["Email", "email"], ["Project", "project_name"], ["Location", "location"], ["Budget", "budget"], ["Message", "message"], ["Stage", "lead_stage"], ["Assigned to", "assignee"], ["Follow up", "follow_up_on"], ["Form", "source_form"], ["Brochure", "brochure_file"], ["Page", "source_page"], ["Landing page", "landing_page"], ["Referrer", "referrer"], ["UTM source", "utm_source"], ["UTM medium", "utm_medium"], ["UTM campaign", "utm_campaign"], ["Click ID", "click_id"], ["Consent at", "consent_at"]];
             await log(env, user, "Exported enquiries", `${list.length} rows`);
             return new Response("\ufeff" + [cols.map(x => csvCell(x[0])).join(","), ...list.map(r => cols.map(x => csvCell(x[1] === "lead_stage" ? STAGES[r.lead_stage] || r.lead_stage : r[x[1]])).join(","))].join("\r\n"), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="enquiries-${day()}.csv"`, "Cache-Control": "no-store" } });
         }

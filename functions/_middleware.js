@@ -14,6 +14,8 @@ export async function onRequest(context) {
     const { request, env, next } = context, url = new URL(request.url);
     const gate = await previewGate(request, env, url);
     if (gate) return gate;
+    // Encrypted brochures are read by /api/brochure only.
+    if (/^\/+vault(\/|$)/i.test(url.pathname)) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
     if (!["GET", "HEAD"].includes(request.method) || /^\/api(?:\/|$)/i.test(url.pathname)) return next();
     if (env.DB) {
         try {

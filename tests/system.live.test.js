@@ -223,3 +223,13 @@ test("access can be taken away at once, and login attempts are limited", live, a
     assert.equal((await call("/api/cms/auth/logout", { as: "sales", method: "POST" })).status < 300, true); assert.equal((await A("leads", { as: "sales" })).status, 401);
     let last; for (let i = 0; i < 12; i += 1) last = (await call("/api/cms/auth/login", { method: "POST", body: { email: "a@b.co", password: "wrong-password" }, headers: { "CF-Connecting-IP": "192.0.2.77" } })).status; assert.equal(last, 429);
 });
+
+test("A brochure is given only after the enquiry is saved", live, async () => {
+    const ask = extra => call("/api/inquiry", { method: "POST", headers: { "cf-connecting-ip": "10.77.0.1" }, body: { v: 2, brochure: true, projectSlug: "riyasat-montera", name: "Asha Verma", phone: "9811177001", message: "Plot sizes?", sourcePage: "/", submitKey: "brochure-test-key-0001", ...extra } });
+    assert.match((await call("/")).data, /data-brochure="riyasat-montera"/); assert.equal((await call("/vault/keys.json")).status, 404);
+    assert.equal((await ask({ phone: "12345" })).status, 400); assert.equal((await ask({ message: "" })).status, 400); assert.equal((await ask({ projectSlug: "happy-greenova-city" })).status, 400, "a project on hold gives no brochure");
+    const r = await ask(); assert.equal(r.status, 201); assert.equal(r.data.download.file, "Riyasat-Montera-Brochure.pdf");
+    const lead = (await A("leads/" + r.data.inquiry.id, { as: "owner" })).data.lead; assert.equal(lead.brochure_file, "Riyasat-Montera-Brochure.pdf"); assert.equal(lead.source_form, "Website - Brochure Download"); assert.equal(lead.lead_stage, "new"); assert.equal(lead.project_name, "Riyasat Montera");
+    const again = await ask(); assert.equal(again.data.repeat, true); assert.equal(again.data.inquiry.id, r.data.inquiry.id);
+    if (process.env.BROCHURE_FILES) { const f = await call(r.data.download.url, { raw: true }); assert.equal(f.status, 200); assert.equal(f.data.subarray(0, 5).toString(), "%PDF-"); }
+});

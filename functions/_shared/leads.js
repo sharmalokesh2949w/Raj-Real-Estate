@@ -15,7 +15,7 @@ export async function sendAlert(env, id, lead) {
                 headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json", "Idempotency-Key": `enquiry-${id}` },
                 body: JSON.stringify({
                     from: env.ALERT_EMAIL_FROM, to: env.ALERT_EMAIL_TO.split(",").map(x => x.trim()), subject: `New enquiry: ${lead.projectName || lead.location || "website"}`.replace(/[\r\n]/g, " "),
-                    text: `Name: ${lead.name}\nPhone: ${lead.phone}\nEmail: ${lead.email || "Not given"}\nProject: ${lead.projectName || "Not sure yet"}\nLocation: ${lead.location || "Not given"}\nBudget: ${lead.budget || "Not given"}\nMessage: ${lead.message || "None"}\n\nOpen it: https://rajrealestate.co/admin/#lead-${id}`
+                    text: `Name: ${lead.name}\nPhone: ${lead.phone}\nEmail: ${lead.email || "Not given"}\nProject: ${lead.projectName || "Not sure yet"}\nLocation: ${lead.location || "Not given"}\nBudget: ${lead.budget || "Not given"}\nMessage: ${lead.message || "None"}\n${lead.brochure ? `Brochure: ${lead.brochure}\n` : ""}\nOpen it: https://rajrealestate.co/admin/#lead-${id}`
                 })
             });
             result = response.ok ? "sent" : `failed_${response.status}`;

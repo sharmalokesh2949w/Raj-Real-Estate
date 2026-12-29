@@ -40,6 +40,7 @@ document.addEventListener("click", e => {
     const y = t.closest("button[data-yt]");
     if (y) { const f = document.createElement("iframe"); f.className = "ytbox"; f.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(y.dataset.yt)}?autoplay=1&rel=0`; f.title = (y.getAttribute("aria-label") || "Video").replace(/^Play video: ?/, ""); f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen"; f.allowFullscreen = true; f.referrerPolicy = "strict-origin-when-cross-origin"; y.replaceWith(f); f.focus(); track("video_play", { video_id: y.dataset.yt }); return; }
     const p = t.closest("[data-plot]"); if (p) { drawPlot(p); return; }
+    const b = t.closest("[data-brochure]"); if (b) { askBrochure(b); return; }
     const link = t.closest("a[href]");
     if (link?.href.startsWith("tel:")) { track("phone_click", { project: cfg.projectName }); window.fbq?.("track", "Contact"); }
     if (link && /^https:\/\/wa\.me\//.test(link.href)) { track("whatsapp_click", { project: cfg.projectName }); window.fbq?.("track", "Contact"); }
@@ -139,8 +140,64 @@ document.addEventListener("submit", async e => {
     } finally { form.busy = false; }
 });
 
-/* popup: one timer per page, and the time already spent is carried to the next page */
 let sent = store(session, "rre_sent") === "1";
+
+/* brochures: the form opens first, and the file is offered only after the server has saved the enquiry */
+function askBrochure(b) {
+    const about = { project_id: b.dataset.brochure, project: b.dataset.name, brochure: b.dataset.file }, inside = $(".in", dlg);
+    track("brochure_cta_click", about);
+    inside.replaceChildren($("#brochure").content.cloneNode(true)); $("[data-for]", inside).textContent = about.project;
+    const form = $("form", inside); form.about = about; form.key = key();
+    form.elements.name.value = store(session, "rre_name") || ""; form.elements.phone.value = store(session, "rre_phone") || "";
+    dlg.showModal(); (form.elements.name.value ? form.elements.message : form.elements.name).focus(); track("brochure_form_open", about); guard(form);
+}
+document.addEventListener("submit", async e => {
+    const form = e.target; if (!form.matches("[data-brochure-form]")) return;
+    e.preventDefault(); if (form.busy) return;
+    const v = n => form.elements[n].value.trim(), button = $("button.btn", form), about = form.about, phone = v("phone").replace(/[\s().-]/g, "");
+    if (!/\p{L}.*\p{L}/u.test(v("name")) || /[\d<>@{}[\]\\/]/.test(v("name"))) return say(form, "Enter your full name.", true, form.elements.name);
+    if (!/^(?:\+?91|0)?[6-9]\d{9}$/.test(phone)) return say(form, "Enter a 10-digit Indian mobile number.", true, form.elements.phone);
+    if (!/[\p{L}\p{N}]/u.test(v("message"))) return say(form, "Tell us what you would like to know.", true, form.elements.message);
+    const token = form.widget !== undefined ? window.turnstile?.getResponse(form.widget) : "";
+    if (cfg.sitekey && form.widget !== undefined && !token) return say(form, "The security check is still running. Try again in a few seconds.", true);
+    tidy(form); form.busy = true; button.disabled = true; button.classList.add("loading"); const label = button.textContent; button.textContent = "Saving your enquiry";
+    if (!form.counted) { form.counted = true; track("brochure_form_submit", about); }
+    let data;
+    try {
+        const r = await fetch("/api/inquiry", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ v: 2, brochure: true, projectSlug: about.project_id, name: v("name"), phone: v("phone"), message: v("message"), sourcePage: (location.origin + location.pathname).slice(0, 300), landingPage: first.page, referrer: first.ref, utm: first.utm, clickId: first.click, firstVisitAt: first.at, submitKey: form.key, turnstile: token, website: v("website") }) });
+        data = await r.json().catch(() => ({}));
+        if (!r.ok || !data.success || !data.inquiry?.id) throw Object.assign(new Error(data.error || "We could not save this. Please try again, or call us."), { known: true });
+    } catch (error) {
+        say(form, error.known ? error.message : "We could not reach the website. Check your connection and try again, or call us.", true);
+        if (form.widget !== undefined) window.turnstile?.reset(form.widget);
+        form.busy = false; button.disabled = false; button.classList.remove("loading"); button.textContent = label; return;
+    }
+    sent = true; store(session, "rre_sent", "1"); store(session, "rre_name", v("name")); store(session, "rre_phone", v("phone"));
+    if (!data.repeat) { track("brochure_lead_success", about); track("generate_lead", { form: "Website - Brochure Download", project: about.project }); window.fbq?.("track", "Lead", {}, { eventID: form.key }); }
+    deliver(form, data.download, about);
+});
+// The link is tested before it is used, so a problem is explained here and not on a blank page.
+async function deliver(form, pass, about) {
+    const box = document.createElement("div"); box.className = "bro-done"; box.innerHTML = '<p class="msg" tabindex="-1"></p>'; const line = box.firstChild;
+    const show = (text, bad) => { line.textContent = text; line.classList.toggle("bad", Boolean(bad)); };
+    const holder = form.parentNode; form.replaceWith(box); show("Your enquiry is saved. Preparing the brochure."); line.focus();
+    const ok = pass?.url && await fetch(pass.url, { method: "HEAD" }).then(r => r.ok && /pdf/.test(r.headers.get("content-type") || ""), () => false);
+    if (!ok) {
+        show("Your enquiry is saved, but the brochure could not be opened just now.", true);
+        const again = document.createElement("button"); again.className = "btn wide"; again.type = "button"; again.textContent = "Try the download again"; box.append(again);
+        again.addEventListener("click", () => { box.remove(); form.busy = false; const b = $("button.btn", form); b.disabled = false; b.classList.remove("loading"); b.innerHTML = "Submit &amp; Download Brochure"; holder.append(form); form.requestSubmit(); });
+        return;
+    }
+    const link = document.createElement("a"); link.className = "btn wide"; link.href = pass.url; link.download = pass.file; link.textContent = "Download again"; box.append(link);
+    show("Thank you. Your enquiry is saved and the brochure is downloading. We will call you back."); link.click();
+    for (let i = 0; i < 12; i += 1) {
+        await new Promise(r => setTimeout(r, 1500));
+        const s = await fetch(pass.url + "&status=1").then(r => r.json(), () => ({}));
+        if (s.delivered) { track("brochure_download_success", about); return; }
+    }
+}
+
+/* popup: one timer per page, and the time already spent is carried to the next page */
 if (cfg.popup && !sent && (cfg.popup.device === "all" || (cfg.popup.device === "phone") === matchMedia("(max-width:760px)").matches)) {
     const shownBefore = store(session, "rre_popped") === "1"; let secs = Number(store(session, "rre_secs")) || 0, due = shownBefore ? cfg.popup.every || Infinity : cfg.popup.first;
     const busy = () => dlg.open || zoom.open || document.activeElement?.closest?.("form") || document.activeElement?.tagName === "IFRAME" || $("nav.main.open") || $$("main form input:not([type=hidden]),main form textarea").some(i => i.closest("[data-enquiry],[data-career]") && (i.type === "radio" ? false : i.type === "checkbox" ? i.checked : i.value.trim())) || $("main form [data-msg] .msg:not(.bad)");

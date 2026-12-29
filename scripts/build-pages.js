@@ -7,15 +7,16 @@ const manifestPath = path.join(root, ".pages-build-manifest.json");
 const rootFiles = ["404.html", "busy.html", "CNAME", "_redirects", "_headers", "_routes.json", "site.webmanifest"];
 // The first website's pages stay in the repository for reference and are not published.
 const retiredRootPages = ["index.html", "about.html", "why-us.html", "projects.html", "career.html", "contact.html", "blog.html", "blog-post.html", "privacypolicy.html"];
-const requiredDirectories = ["admin", "css", "images", "js", "fonts"];
+const requiredDirectories = ["admin", "css", "images", "js", "fonts", "vault"];
 const requiredFiles = ["404.html", "busy.html", "CNAME", "_redirects", "_headers", "_routes.json", "admin/index.html", "admin/admin.css", "admin/cms.css",
-    "admin/admin.js", "css/site.css", "js/app.js", "fonts/marcellus.woff2", "fonts/hanken.woff2", "images/logo.png", "images/favicon.jpg", "files/bhumija-sunrise-brochure.pdf"];
+    "admin/admin.js", "css/site.css", "js/app.js", "fonts/marcellus.woff2", "fonts/hanken.woff2", "images/logo.png", "images/favicon.jpg", "files/bhumija-sunrise-brochure.pdf", "vault/keys.json"];
 const onlyFiles = { css: new Set(["site.css"]), js: new Set(["app.js"]) };
 const publicDirectories = {
     css: new Set([".css"]),
     js: new Set([".js"]),
     fonts: new Set([".woff2"]),
     files: new Set([".pdf"]),
+    vault: new Set([".bin", ".json"]),
     images: new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico"]),
     admin: new Set([".html", ".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]),
     uploads: new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"])
